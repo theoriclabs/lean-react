@@ -12,12 +12,12 @@ rev = "v0.1.1"
 [[require]]
 name = "leandb"
 git = "https://github.com/theoriclabs/LeanDB"
-rev = "v0.7.1"
+rev = "v0.10.0"
 
 [[require]]
 name = "leanapi"
 git = "https://github.com/theoriclabs/leanapi"
-rev = "21939421daa6cca1e7d362fe7d54f07135044dd9"
+rev = "v0.7.0"
 
 [[input_file]]
 name = "leanJsRuntime"

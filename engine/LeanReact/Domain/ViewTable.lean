@@ -1,5 +1,15 @@
 import LeanReact.Virtual
 import LeanReact.Program.KeyedTable
+import LeanDb.Model.ScaledInt
+import LeanJS.Portable
+
+namespace LeanDb.Model
+
+/-- Format the exact fixed-point value without converting to a floating-point number. -/
+def ScaledInt.format (value : ScaledInt decimals) (suffix : String := "") (showPlus : Bool := false) : String :=
+  value.raw.formatFixed decimals suffix showPlus
+
+end LeanDb.Model
 
 namespace LeanReact.Domain
 open LeanReact
@@ -13,9 +23,11 @@ private def Align.css : Align → String
   | .center => "center"
 
 /-- The displayed order. The caller owns the sort state and supplies rows in that order. -/
-inductive OrderDir where
-  | asc | desc
-  deriving BEq
+abbrev OrderDir := LeanDb.Model.OrderDir
+
+namespace OrderDir
+export LeanDb.Model.OrderDir (asc desc)
+end OrderDir
 
 structure Column (Row SortKey : Type) where
   id : String

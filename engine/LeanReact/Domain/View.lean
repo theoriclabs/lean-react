@@ -53,6 +53,7 @@ structure ShellProps where
   refresh : Action Unit
   authenticationChanged : Action Unit := pure ()
   replace : String → Action Unit := navigate
+  onReadEntities : List String → Action Unit := fun _ => pure ()
 
 structure Shell extends ShellProps where
   client : Contract.Interpreter Action

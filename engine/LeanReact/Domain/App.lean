@@ -159,6 +159,7 @@ structure AppContext where
   queries : List QueryCacheEntry := []
   rememberQuery : QueryCacheEntry → Action Unit := fun _ => pure ()
   forgetQuery : String → Action Unit := fun _ => pure ()
+  streamTransport : Option (ResourceRequest → (WireValue → Action Unit) → Contract.Transport Action) := none
   deriving TypeName
 
 def AppContext.invalidateFor (app : AppContext) (entities : List String) : Action Unit :=
@@ -440,6 +441,7 @@ structure AppProps where
   location : String
   /-- The signed-in profile, if any; a change remounts the page and drops its data. -/
   actor : Option String := none
+  preloaded : List QueryCacheEntry := []
 
 /-- Renders the first page whose path matches the location, under the app context, and a
 polite status region for notices. Installs itself as the mounted app. The client is fixed
