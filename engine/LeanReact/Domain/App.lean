@@ -101,18 +101,13 @@ def installAppRuntime (runtime : Option AppRuntime) : Action Unit := ⟨appRunti
 /-- The mounted app, if any. Browser: an intrinsic. -/
 def currentAppRuntime : Action (Option AppRuntime) := ⟨appRuntimeCell.get⟩
 
-private def dedupStrings (xs : List String) : List String :=
-  xs.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
-
 /-- Entities written by a published operation's metadata (`command`-effect nodes with an entity). -/
 def operationWriteEntities (metadata : FlowMetadata) : List String :=
-  dedupStrings <| metadata.nodes.filterMap fun node =>
-    if node.effect == .command && !node.detail.isEmpty then some node.detail else none
+  metadata.writeEntities
 
 /-- Entities read (or touched) by a published operation's metadata. -/
 def operationReadEntities (metadata : FlowMetadata) : List String :=
-  dedupStrings <| metadata.nodes.filterMap fun node =>
-    if !node.detail.isEmpty then some node.detail else none
+  metadata.readEntities
 
 private def entityVersion (versions : List (String × Nat)) (entity : String) : Nat :=
   match versions.find? (·.1 == entity) with
@@ -140,6 +135,11 @@ structure QueryCacheEntry where
   entities : List String
   value : WireValue
 
+private structure QueryCache where
+  queries : List QueryCacheEntry := []
+  commands : Nat := 0
+  entityVersions : List (String × Nat) := []
+
 /-- What `App` provides to its pages while rendering. -/
 structure AppContext where
   shell : Option ShellProps := none
@@ -160,6 +160,7 @@ structure AppContext where
   rememberQuery : QueryCacheEntry → Action Unit := fun _ => pure ()
   forgetQuery : String → Action Unit := fun _ => pure ()
   streamTransport : Option (ResourceRequest → (WireValue → Action Unit) → Contract.Transport Action) := none
+  watchReads : List String → Action (Action Unit) := fun _ => pure (pure ())
   deriving TypeName
 
 def AppContext.invalidateFor (app : AppContext) (entities : List String) : Action Unit :=
@@ -186,8 +187,33 @@ private def updateSearchLocation (location key : String) (value : Option String)
   let entries := match value with | some v => entries.push (key, v) | none => entries
   if entries.isEmpty then path else path ++ "?" ++ Query.encode entries
 
-private def authorityKey (actor : Option String) (generation : Nat) : String :=
+def queryAuthorityKey (actor : Option String) (generation : Nat) : String :=
   wireKey (.arr #[actor.map Lean.Json.str |>.getD .null, .str (toString generation)])
+
+private def queryScope (actor : Option String) (generation : Nat) (identity : Contract.OperationId) : String :=
+  wireKeyPart (queryAuthorityKey actor generation) ++
+    wireKeyPart (wireKey (.arr #[.str identity.namespaceName, .str identity.name, .str identity.version]))
+
+/-- The cache address shared by mounted reads and server preloads. A preload uses generation
+    zero and the initial (zero) command and entity versions. -/
+def queryCacheKey (actor : Option String) (generation : Nat) (identity : Contract.OperationId)
+    (input : WireValue) (entities : List String) (commands : Nat := 0)
+    (versions : List (String × Nat) := []) : String :=
+  queryScope actor generation identity ++ wireKeyPart (wireKey input) ++
+    wireKeyPart (scopeVersions commands versions entities)
+
+/-- Encode the successful result of a typed query for the initial app frame. -/
+def QueryCacheEntry.preload (actor : Option String) (operation : Contract.Operation .query I O E)
+    (input : I) (entities : List String) (output : O) : QueryCacheEntry :=
+  ⟨queryCacheKey actor 0 operation.identity (operation.inputCodec.encode input) entities,
+    queryAuthorityKey actor 0, entities, operation.outputCodec.encode output⟩
+
+/-- Invalidate the active document's reads, ignoring work from an earlier auth generation. -/
+def invalidateReadEntities (generation : Nat) (entities : List String) : Action Unit := do
+  if entities.isEmpty then return
+  if let some runtime ← currentAppRuntime then
+    if runtime.shell.generation == generation && (← runtime.shell.currentGeneration) == generation then
+      runtime.invalidateEntities entities
 
 /-- Used outside an `App`: every call is refused as a framework failure, nothing navigates. -/
 def detachedShell : Shell := {
@@ -309,6 +335,56 @@ private def loadFailure : ResourceFailure (Contract.CallError E) → Contract.Ca
   | .call failure => failure.toCallError
   | .exception message => .transport ⟨"resource.exception", message⟩
 
+private def loadInputWire (codec : Codec I) : Validation I → WireValue
+  | .ok input => codec.encode input
+  | .error _ => .null
+
+private def previousLoadKey (scope : String) (wire : WireValue) (acrossInputs : Bool) : String :=
+  if acrossInputs then scope else scope ++ wireKeyPart (wireKey wire)
+
+private def loadEnabled (opts : LoadOptions) (input : Validation I) (kind : Contract.OperationKind) : Bool :=
+  opts.enabled && input.isOk && kind == .query
+
+private def loadCacheValue (app : AppContext) (key authority : String) (codec : Codec O) (enabled : Bool) :
+    Option O :=
+  if enabled then
+    (app.queries.find? (fun item => item.key == key && item.authority == authority)).bind
+      (fun item => (codec.decode item.value).toOption)
+  else none
+
+private def watchLoad (app : AppContext) (enabled : Bool) (reads : List String) : Action (Action Unit) :=
+  if enabled && !reads.isEmpty then app.watchReads reads else pure (pure ())
+
+private def needsFetch (enabled : Bool) (cached : Option O) : Bool :=
+  enabled && cached.isNone
+
+private def retainPrevious (opts : LoadOptions) (previousKey : String) (last : Option (String × O)) : Option O :=
+  if opts.keepPreviousData then
+    (last.filter (fun item => item.1 == previousKey)).map Prod.snd
+  else none
+
+private def loadPhase : ResourceState O (Contract.CallError E) → Nat × String
+  | .idle => (0, "idle")
+  | .loading token => (token.generation, "loading")
+  | .success token _ => (token.generation, "success")
+  | .failure token _ => (token.generation, "failure")
+
+private def refreshLoad (app : AppContext) (key : String) (enabled : Bool) (cached : Option O)
+    (refresh : Action Unit) : Action Unit :=
+  if !enabled then pure () else if cached.isSome then app.forgetQuery key else refresh
+
+private def loadResult (allowed isQuery : Bool) (input : Validation I) (cached previous : Option O)
+    (state : ResourceState O (Contract.CallError E)) : LoadState O E :=
+  if !allowed then .idle
+  else if !isQuery then .failed (.protocol { code := "app.load_requires_query" }) none
+  else match input, cached, state with
+    | .error errors, _, _ => .failed (.decode errors) none
+    | _, some value, _ | _, _, .success _ value => .ready value false
+    | _, _, .failure _ failure => .failed (loadFailure failure) previous
+    | _, _, _ => match previous with
+      | some value => .ready value true
+      | none => .initialLoading
+
 private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (opts : LoadOptions)
     (acrossInputs : Bool) (notifyFramework : Bool) : Hook (LoadState O E × Action Unit) := do
   let app ← useContext appContext "domain.load.app"
@@ -316,30 +392,25 @@ private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (o
   let contract := endpoint.operation.contract
   let identity := contract.identity
   let reads := operationReadEntities endpoint.operation.metadata
-  let authority := authorityKey app.actor shell.generation
-  let operationKey := wireKey (.arr #[.str identity.namespaceName, .str identity.name, .str identity.version])
-  let inputKey := wireKey (match input with | .ok value => contract.inputCodec.encode value | .error _ => .null)
-  let scope := wireKeyPart authority ++ wireKeyPart operationKey
-  let previousKey := if acrossInputs then scope else scope ++ wireKeyPart inputKey
-  let cacheKey := scope ++ wireKeyPart inputKey ++ wireKeyPart (scopeVersions app.commands app.entityVersions reads)
+  let authority := queryAuthorityKey app.actor shell.generation
+  let wire := loadInputWire contract.inputCodec input
+  let scope := queryScope app.actor shell.generation identity
+  let previousKey := previousLoadKey scope wire acrossInputs
+  let cacheKey := queryCacheKey app.actor shell.generation identity wire reads app.commands app.entityVersions
   let key := Key.inSpace "domain-load" cacheKey
-  let cached := (app.queries.find? (fun item => item.key == cacheKey)).bind
-    (fun item => (contract.outputCodec.decode item.value).toOption)
-  let enabled := opts.enabled && input.isOk && endpoint.kind == .query
+  let enabled := loadEnabled opts input endpoint.kind
+  let cached := loadCacheValue app cacheKey authority contract.outputCodec enabled
+  useEffect #[.bool enabled, .string authority, .string (wireKey (.arr (reads.map .str).toArray))]
+    (watchLoad app enabled reads) "domain.load.watch"
   let resource ← useResource key (fun request =>
     match input with
     | .error errors => pure (.error (.decode errors))
     | .ok value => ((shell.requestClient.map (fun factory => factory request)).getD shell.client).call contract value)
-    #[] (enabled && cached.isNone) "domain.load"
+    #[] (needsFetch enabled cached) "domain.load"
   let last ← useState (none : Option (String × O)) "domain.load.last"
-  let previous := if opts.keepPreviousData then
-    (last.value.filter (fun item => item.1 == previousKey)).map Prod.snd else none
-  let generation := match resource.state with
-    | .loading token | .success token _ | .failure token _ => token.generation
-    | .idle => 0
-  let phase := match resource.state with
-    | .idle => "idle" | .loading _ => "loading" | .success _ _ => "success" | .failure _ _ => "failure"
-  useEffect #[.string key.value, .nat generation, .string phase, .bool cached.isSome] (do
+  let previous := retainPrevious opts previousKey last.value
+  let phase := loadPhase resource.state
+  useEffect #[.string key.value, .nat phase.1, .string phase.2, .bool cached.isSome] (do
     match resource.state, cached with
     | .success _ value, _ =>
       app.rememberQuery ⟨cacheKey, authority, reads, contract.outputCodec.encode value⟩
@@ -347,18 +418,8 @@ private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (o
     | _, some value => last.set (some (previousKey, value))
     | _, _ => if notifyFramework then reportFailure shell resource.state
     pure (pure ())) "domain.load.commit"
-  let refresh := if !enabled then pure ()
-    else if cached.isSome then app.forgetQuery cacheKey else resource.refresh
-  let result := if !opts.enabled then .idle
-    else if endpoint.kind != .query then .failed (.protocol { code := "app.load_requires_query" }) none
-    else match input, cached, resource.state with
-      | .error errors, _, _ => .failed (.decode errors) none
-      | _, some value, _ | _, _, .success _ value => .ready value false
-      | _, _, .failure _ failure => .failed (loadFailure failure) previous
-      | _, _, _ => match previous with
-        | some value => .ready value true
-        | none => .initialLoading
-  pure (result, refresh)
+  let refresh := refreshLoad app cacheKey enabled cached resource.refresh
+  pure (loadResult opts.enabled (endpoint.kind == .query) input cached previous resource.state, refresh)
 
 /-- A composable read with explicit typed input. Successful results are shared within the
     mounted app at the current authority and entity revisions. -/
@@ -377,7 +438,7 @@ def endpointLoad [HasRecord I] (endpoint : Endpoint I E O) (onError : E → Elem
       let wire := endpointBindings endpoint app.params
       let input := endpointInput contract.inputCodec wire
       let (state, _) ← useLoadChecked endpoint input {} false true
-      let scope := wireKeyPart (authorityKey app.actor app.resolvedShell.generation) ++ wireKey wire
+      let scope := wireKeyPart (queryAuthorityKey app.actor app.resolvedShell.generation) ++ wireKey wire
       pure <| match input, state with
         | .error _, _ => DOM.p { role := some "alert" } #[LeanReact.text "Invalid address."]
         | _, .ready value _ => keyed (Key.inSpace "domain-load-view" scope) (render value)
@@ -447,24 +508,30 @@ structure AppProps where
 polite status region for notices. Installs itself as the mounted app. The client is fixed
 when the component is made, as for `screenComponent`. -/
 def App.component (app : App) (client : Contract.Interpreter Action)
-    (requestClient : Option (ResourceRequest → Contract.Interpreter Action) := none) : Component AppProps :=
+    (requestClient : Option (ResourceRequest → Contract.Interpreter Action) := none)
+    (streamClient : Option (ResourceRequest → (WireValue → Action Unit) → Contract.Interpreter Action) := none) :
+    Component AppProps :=
   let transport := wireTransport client
   let requestTransport : Option (ResourceRequest → Contract.Transport Action) :=
     requestClient.map fun factory (request : ResourceRequest) => wireTransport (factory request)
+  let streamTransport := streamClient.map fun factory request onProgress => wireTransport (factory request onProgress)
   Component.named "LeanReact.Domain.App" <| LeanReact.component fun props => do
     let path := (Route.split props.location).1
-    let pageKey := path ++ "|" ++ (props.actor.getD "-") ++ "|" ++ toString props.shell.generation
+    let authority := queryAuthorityKey props.actor props.shell.generation
+    let pageKey := wireKeyPart path ++ authority
     let notice ← useState (none : Option (String × String)) "domain.app.notice"
-    let commands ← useState (0 : Nat) "domain.app.commands"
-    let entityVersions ← useState ([] : List (String × Nat)) "domain.app.entities"
-    let queries ← useState ([] : List QueryCacheEntry) "domain.app.queries"
+    let cache ← useState ({ queries := props.preloaded.filter (fun entry => entry.authority == authority) } : QueryCache)
+      "domain.app.queries"
+    let activeReads ← useCell ([] : List String) "domain.app.reads"
     let location ← useCell props.location "domain.app.location"
-    let authority := authorityKey props.actor props.shell.generation
     useEffect #[.string props.location] (do
       location.modifyGet (fun _ => ((), props.location))
       pure (pure ())) "domain.app.sync-location"
     useEffect #[.string authority] (do
-      queries.modify (·.filter (fun entry => entry.authority == authority))
+      cache.modify fun store =>
+        if store.queries.any (fun entry => entry.authority != authority) then
+          { store with queries := store.queries.filter (fun entry => entry.authority == authority) }
+        else store
       pure (pure ())) "domain.app.query-authority"
     let updateSearch := fun key value mode => do
       let changed ← location.modifyGet fun current =>
@@ -474,21 +541,31 @@ def App.component (app : App) (client : Contract.Interpreter Action)
         match mode with
         | .replace => props.shell.replace next
         | .push => props.shell.navigate next
-    let forgetQuery := fun key => queries.modify (·.filter (fun entry => entry.key != key))
-    let rememberQuery := fun entry => queries.modify (fun all =>
-      (entry :: all.filter (fun old => old.key != entry.key)).take 64)
+    let updateReads := fun change => do
+      let readers ← activeReads.modifyGet fun current => let next := change current; (next, next)
+      props.shell.onReadEntities readers.eraseDups
+    let watchReads := fun reads => do
+      updateReads (· ++ reads)
+      pure (updateReads fun current => reads.foldl (fun all name => all.erase name) current)
+    let forgetQuery := fun key => cache.modify fun store =>
+      { store with queries := store.queries.filter (fun entry => entry.key != key) }
+    let rememberQuery := fun entry => do
+      if (← props.shell.currentGeneration) != props.shell.generation then return
+      cache.modify fun store =>
+        if scopeVersions store.commands store.entityVersions entry.entities !=
+            scopeVersions cache.value.commands cache.value.entityVersions entry.entities then store
+        else { store with queries := (entry :: store.queries.filter (fun old => old.key != entry.key)).take 64 }
     let invalidateEntities : List String → Action Unit := fun entities => do
-      if entities.isEmpty then
-        queries.set []
-        commands.modify (· + 1)
-      else
-        queries.modify (·.filter (fun entry => !entry.entities.any entities.contains))
-        entityVersions.modify fun versions => bumpEntityVersions versions entities
+      cache.modify fun store =>
+        if entities.isEmpty then { store with queries := [], commands := store.commands + 1 }
+        else
+          { store with queries := store.queries.filter (fun entry => !entry.entities.any entities.contains),
+                       entityVersions := bumpEntityVersions store.entityVersions entities }
     let invalidate := invalidateEntities []
     let shell : ShellProps := { props.shell with refresh := invalidate }
     let notify : String → Action Unit := fun text => notice.set (some (pageKey, text))
     let runtime : AppRuntime := { shell, transport, notify, invalidate, invalidateEntities }
-    useEffect #[.string pageKey, .nat commands.value] (do
+    useEffect #[.string pageKey] (do
       installAppRuntime (some runtime)
       pure (installAppRuntime none)) "domain.app.install"
     let status := match notice.value with
@@ -499,11 +576,11 @@ def App.component (app : App) (client : Contract.Interpreter Action)
     pure <| match matched with
       | some (template, params, element) =>
         fragment #[
-          provide appContext { shell := some shell, transport := some transport, requestTransport,
-                               actor := props.actor, params, commands := commands.value,
-                               entityVersions := entityVersions.value, invalidateEntities,
-                               location := props.location, updateSearch, queries := queries.value,
-                               rememberQuery, forgetQuery }
+          provide appContext { shell := some shell, transport := some transport, requestTransport, streamTransport,
+                               actor := props.actor, params, commands := cache.value.commands,
+                               entityVersions := cache.value.entityVersions, invalidateEntities,
+                               location := props.location, updateSearch, queries := cache.value.queries,
+                               rememberQuery, forgetQuery, watchReads }
             (keyed (Key.inSpace "domain-page" (template ++ "|" ++ pageKey)) element),
           DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text status]]
       | none => DOM.p { role := some "alert" } #[LeanReact.text "Page not found."]
