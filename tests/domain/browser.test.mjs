@@ -37,7 +37,8 @@ function context({generation=0n, current=()=>generation, events=[], authenticate
   return program['PostViews.shellProps'](generation, action(current),
     error => action(() => {events.push(['framework', error]); return unit;}),
     path => action(() => {events.push(['navigate', path]); return unit;}),
-    action(() => {authenticated(); events.push(['authenticated']); return unit;}));
+    action(() => {authenticated(); events.push(['authenticated']); return unit;}),
+    path => action(() => {events.push(['replace', path]); return unit;}));
 }
 const shell = (client, props=context(), requestClient=none) => make('LeanReact.Domain.Shell.mk', {toShellProps: props, client, requestClient});
 function http(handler) {

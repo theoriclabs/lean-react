@@ -1,4 +1,5 @@
 import LeanReact.Domain.View
+import LeanReact.Domain.Render
 import LeanReact.Router
 import LeanContract.Transport
 import LeanApi.Core
@@ -90,6 +91,7 @@ structure AppRuntime where
   /-- After a successful command: reload the page's data (all loads, or scoped to entities). -/
   invalidate : Action Unit
   invalidateEntities : List String → Action Unit := fun _ => invalidate
+  replace : String → Action Unit := shell.replace
 
 initialize appRuntimeCell : IO.Ref (Option AppRuntime) ← IO.mkRef none
 
@@ -129,6 +131,15 @@ private def scopeVersions (commands : Nat) (versions : List (String × Nat)) (en
   let tail := String.intercalate "," (entities.map fun e => e ++ "=" ++ toString (entityVersion versions e))
   toString commands ++ (if tail.isEmpty then "" else "|" ++ tail)
 
+inductive NavMode where
+  | replace | push
+
+structure QueryCacheEntry where
+  key : String
+  authority : String
+  entities : List String
+  value : WireValue
+
 /-- What `App` provides to its pages while rendering. -/
 structure AppContext where
   shell : Option ShellProps := none
@@ -143,12 +154,39 @@ structure AppContext where
   /-- Per-entity mutation counters derived from endpoint metadata. -/
   entityVersions : List (String × Nat) := []
   invalidateEntities : List String → Action Unit := fun _ => pure ()
+  location : String := "/"
+  updateSearch : String → Option String → NavMode → Action Unit := fun _ _ _ => pure ()
+  queries : List QueryCacheEntry := []
+  rememberQuery : QueryCacheEntry → Action Unit := fun _ => pure ()
+  forgetQuery : String → Action Unit := fun _ => pure ()
   deriving TypeName
 
 def AppContext.invalidateFor (app : AppContext) (entities : List String) : Action Unit :=
   app.invalidateEntities entities
 
 def appContext : Context AppContext := createContext "LeanReact.Domain.AppContext" {}
+
+/-- Read a typed parameter from the current page. Duplicate and invalid values use the default.
+    Updating one parameter preserves the others and replaces the current history entry by default. -/
+def useSearchParam [codec : LeanApi.Core.QueryParam A] (key : String) (fallback : A)
+    (mode : NavMode := .replace) : Hook (A × (A → Action Unit)) := do
+  let app ← useContext appContext "domain.search.app"
+  let values := (Query.parse (Route.split app.location).2).toList.filterMap fun (name, value) =>
+    if name == key then some value else none
+  let decoded := match values with
+    | [] => codec.decodeQuery none
+    | [value] => codec.decodeQuery (some value)
+    | _ => .error "query.duplicate_parameter"
+  pure (decoded.toOption.getD fallback, fun value => app.updateSearch key (codec.encodeQuery value) mode)
+
+private def updateSearchLocation (location key : String) (value : Option String) : String :=
+  let (path, search) := Route.split location
+  let entries := (Query.parse search).filter (fun entry => entry.1 != key)
+  let entries := match value with | some v => entries.push (key, v) | none => entries
+  if entries.isEmpty then path else path ++ "?" ++ Query.encode entries
+
+private def authorityKey (actor : Option String) (generation : Nat) : String :=
+  wireKey (.arr #[actor.map Lean.Json.str |>.getD .null, .str (toString generation)])
 
 /-- Used outside an `App`: every call is refused as a framework failure, nothing navigates. -/
 def detachedShell : Shell := {
@@ -255,56 +293,96 @@ private def reportFailure (shell : Shell) (state : ResourceState O (Contract.Cal
   | .failure _ (.exception message) => shell.framework (.transport ⟨"resource.exception", message⟩)
   | _ => pure ()
 
-/-- A page's data from a read-only endpoint. Scoped by endpoint, path fields, actor and auth
-generation (and reloaded after each successful command): a scope change drops the old value
-at once, and a late reply for an older scope never shows. A reload after a command keeps
-rendering the last value until the new one arrives; "Loading…" shows only on the first fetch
-in a scope or after a failure. -/
+inductive LoadState (O E : Type) where
+  | idle
+  | initialLoading
+  | ready (data : O) (isFetching : Bool := false)
+  | failed (err : Contract.CallError E) (previous : Option O := none)
+
+structure LoadOptions where
+  keepPreviousData : Bool := true
+  enabled : Bool := true
+
+private def loadFailure : ResourceFailure (Contract.CallError E) → Contract.CallError E
+  | .loader error => error
+  | .call failure => failure.toCallError
+  | .exception message => .transport ⟨"resource.exception", message⟩
+
+private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (opts : LoadOptions)
+    (acrossInputs : Bool) (notifyFramework : Bool) : Hook (LoadState O E × Action Unit) := do
+  let app ← useContext appContext "domain.load.app"
+  let shell := app.resolvedShell
+  let contract := endpoint.operation.contract
+  let identity := contract.identity
+  let reads := operationReadEntities endpoint.operation.metadata
+  let authority := authorityKey app.actor shell.generation
+  let operationKey := wireKey (.arr #[.str identity.namespaceName, .str identity.name, .str identity.version])
+  let inputKey := wireKey (match input with | .ok value => contract.inputCodec.encode value | .error _ => .null)
+  let scope := wireKeyPart authority ++ wireKeyPart operationKey
+  let previousKey := if acrossInputs then scope else scope ++ wireKeyPart inputKey
+  let cacheKey := scope ++ wireKeyPart inputKey ++ wireKeyPart (scopeVersions app.commands app.entityVersions reads)
+  let key := Key.inSpace "domain-load" cacheKey
+  let cached := (app.queries.find? (fun item => item.key == cacheKey)).bind
+    (fun item => (contract.outputCodec.decode item.value).toOption)
+  let enabled := opts.enabled && input.isOk && endpoint.kind == .query
+  let resource ← useResource key (fun request =>
+    match input with
+    | .error errors => pure (.error (.decode errors))
+    | .ok value => ((shell.requestClient.map (fun factory => factory request)).getD shell.client).call contract value)
+    #[] (enabled && cached.isNone) "domain.load"
+  let last ← useState (none : Option (String × O)) "domain.load.last"
+  let previous := if opts.keepPreviousData then
+    (last.value.filter (fun item => item.1 == previousKey)).map Prod.snd else none
+  let generation := match resource.state with
+    | .loading token | .success token _ | .failure token _ => token.generation
+    | .idle => 0
+  let phase := match resource.state with
+    | .idle => "idle" | .loading _ => "loading" | .success _ _ => "success" | .failure _ _ => "failure"
+  useEffect #[.string key.value, .nat generation, .string phase, .bool cached.isSome] (do
+    match resource.state, cached with
+    | .success _ value, _ =>
+      app.rememberQuery ⟨cacheKey, authority, reads, contract.outputCodec.encode value⟩
+      last.set (some (previousKey, value))
+    | _, some value => last.set (some (previousKey, value))
+    | _, _ => if notifyFramework then reportFailure shell resource.state
+    pure (pure ())) "domain.load.commit"
+  let refresh := if !enabled then pure ()
+    else if cached.isSome then app.forgetQuery cacheKey else resource.refresh
+  let result := if !opts.enabled then .idle
+    else if endpoint.kind != .query then .failed (.protocol { code := "app.load_requires_query" }) none
+    else match input, cached, resource.state with
+      | .error errors, _, _ => .failed (.decode errors) none
+      | _, some value, _ | _, _, .success _ value => .ready value false
+      | _, _, .failure _ failure => .failed (loadFailure failure) previous
+      | _, _, _ => match previous with
+        | some value => .ready value true
+        | none => .initialLoading
+  pure (result, refresh)
+
+/-- A composable read with explicit typed input. Successful results are shared within the
+    mounted app at the current authority and entity revisions. -/
+def useLoad (endpoint : Endpoint I E O) (input : I) (opts : LoadOptions := {}) :
+    Hook (LoadState O E × Action Unit) :=
+  useLoadChecked endpoint (.ok input) opts true false
+
+/-- The derived read view with its existing route binding and loading/error presentation. -/
 def endpointLoad [HasRecord I] (endpoint : Endpoint I E O) (onError : E → Element)
     (render : O → Element) : Element :=
   let contract := endpoint.operation.contract
   let identity := contract.identity
-  let reads := operationReadEntities endpoint.operation.metadata
   let view : Component Unit := Component.named ("stable:LeanReact.Domain.Load/" ++ identity.namespaceName ++ "/" ++ identity.name) <|
     LeanReact.component fun _ => do
-      let app ← useContext appContext "domain.load.app"
-      let shell := app.resolvedShell
+      let app ← useContext appContext "domain.load.bindings"
       let wire := endpointBindings endpoint app.params
       let input := endpointInput contract.inputCodec wire
-      let scope := identity.namespaceName ++ "/" ++ identity.name ++ "/" ++ identity.version ++ "|" ++
-        bindingsText wire ++ "|" ++ (app.actor.getD "-") ++ "|" ++ toString shell.generation
-      let versionStamp := scopeVersions app.commands app.entityVersions reads
-      let key := Key.inSpace "domain-load" (scope ++ "|" ++ versionStamp)
-      let resource ← useResource key (fun request =>
-        match input with
-        | .error errors => pure (.error (.decode errors))
-        | .ok value => ((shell.requestClient.map (fun factory => factory request)).getD shell.client).call contract value)
-        #[] input.isOk "domain.load"
-      let token := match resource.state with
-        | .loading token | .success token _ | .failure token _ => token
-        | .idle => ⟨Key.string "idle", 0⟩
-      let phase := match resource.state with
-        | .idle => "idle" | .loading _ => "loading" | .success _ _ => "success" | .failure _ _ => "failure"
-      -- The last value shown in this scope: a reload after a command keeps rendering it
-      -- (stale-while-revalidate), so the page and the state under it stay mounted.
-      let last ← useState (none : Option (String × O)) "domain.load.last"
-      useEffect #[.string key.value, .nat token.generation, .string phase] (do
-        reportFailure shell resource.state
-        match resource.state with
-        | .success _ value => last.set (some (scope, value))
-        | .failure _ _ => last.set none
-        | _ => pure ()
-        pure (pure ())) "domain.load.failures"
-      let view := fun value => keyed (Key.inSpace "domain-load-view" scope) (render value)
-      pure <| match input, resource.state with
+      let (state, _) ← useLoadChecked endpoint input {} false true
+      let scope := wireKeyPart (authorityKey app.actor app.resolvedShell.generation) ++ wireKey wire
+      pure <| match input, state with
         | .error _, _ => DOM.p { role := some "alert" } #[LeanReact.text "Invalid address."]
-        | _, .success _ value => view value
-        | _, .failure _ (.loader (.domain error)) => onError error
-        | _, .failure _ _ => DOM.p { role := some "alert" } #[LeanReact.text "Unable to load. Try again."]
-        | _, _ => match last.value with
-          | some (shown, value) => if shown == scope then view value
-            else DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text "Loading…"]
-          | none => DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text "Loading…"]
+        | _, .ready value _ => keyed (Key.inSpace "domain-load-view" scope) (render value)
+        | _, .failed (.domain error) _ => onError error
+        | _, .failed _ _ => DOM.p { role := some "alert" } #[LeanReact.text "Unable to load. Try again."]
+        | _, _ => DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text "Loading…"]
   element view ()
 
 /-! ## Pages and the app -/
@@ -377,13 +455,37 @@ def App.component (app : App) (client : Contract.Interpreter Action)
     let notice ← useState (none : Option (String × String)) "domain.app.notice"
     let commands ← useState (0 : Nat) "domain.app.commands"
     let entityVersions ← useState ([] : List (String × Nat)) "domain.app.entities"
-    let invalidateEntities : List String → Action Unit := fun entities =>
-      if entities.isEmpty then commands.modify (· + 1)
-      else entityVersions.modify fun versions => bumpEntityVersions versions entities
+    let queries ← useState ([] : List QueryCacheEntry) "domain.app.queries"
+    let location ← useCell props.location "domain.app.location"
+    let authority := authorityKey props.actor props.shell.generation
+    useEffect #[.string props.location] (do
+      location.modifyGet (fun _ => ((), props.location))
+      pure (pure ())) "domain.app.sync-location"
+    useEffect #[.string authority] (do
+      queries.modify (·.filter (fun entry => entry.authority == authority))
+      pure (pure ())) "domain.app.query-authority"
+    let updateSearch := fun key value mode => do
+      let changed ← location.modifyGet fun current =>
+        let next := updateSearchLocation current key value
+        (if next == current then none else some next, next)
+      if let some next := changed then
+        match mode with
+        | .replace => props.shell.replace next
+        | .push => props.shell.navigate next
+    let forgetQuery := fun key => queries.modify (·.filter (fun entry => entry.key != key))
+    let rememberQuery := fun entry => queries.modify (fun all =>
+      (entry :: all.filter (fun old => old.key != entry.key)).take 64)
+    let invalidateEntities : List String → Action Unit := fun entities => do
+      if entities.isEmpty then
+        queries.set []
+        commands.modify (· + 1)
+      else
+        queries.modify (·.filter (fun entry => !entry.entities.any entities.contains))
+        entityVersions.modify fun versions => bumpEntityVersions versions entities
     let invalidate := invalidateEntities []
     let shell : ShellProps := { props.shell with refresh := invalidate }
     let notify : String → Action Unit := fun text => notice.set (some (pageKey, text))
-    let runtime : AppRuntime := ⟨shell, transport, notify, invalidate, invalidateEntities⟩
+    let runtime : AppRuntime := { shell, transport, notify, invalidate, invalidateEntities }
     useEffect #[.string pageKey, .nat commands.value] (do
       installAppRuntime (some runtime)
       pure (installAppRuntime none)) "domain.app.install"
@@ -397,7 +499,9 @@ def App.component (app : App) (client : Contract.Interpreter Action)
         fragment #[
           provide appContext { shell := some shell, transport := some transport, requestTransport,
                                actor := props.actor, params, commands := commands.value,
-                               entityVersions := entityVersions.value, invalidateEntities }
+                               entityVersions := entityVersions.value, invalidateEntities,
+                               location := props.location, updateSearch, queries := queries.value,
+                               rememberQuery, forgetQuery }
             (keyed (Key.inSpace "domain-page" (template ++ "|" ++ pageKey)) element),
           DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text status]]
       | none => DOM.p { role := some "alert" } #[LeanReact.text "Page not found."]

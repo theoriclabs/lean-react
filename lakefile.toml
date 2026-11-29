@@ -17,7 +17,7 @@ rev = "v0.7.1"
 [[require]]
 name = "leanapi"
 git = "https://github.com/theoriclabs/leanapi"
-rev = "v0.6.0"
+rev = "21939421daa6cca1e7d362fe7d54f07135044dd9"
 
 [[input_file]]
 name = "leanJsRuntime"

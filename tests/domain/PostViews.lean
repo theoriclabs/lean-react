@@ -81,6 +81,24 @@ def partySummaryPage (party : Ref Party) : Element :=
       | .notFound => DOM.p {} #[text "This party doesn't exist."])
     render
 
+/-- The query controls are kept mounted while typed input and cache scope change. -/
+private def searchPage : Element :=
+  let view := LeanReact.component fun (_ : Unit) => do
+    let (id, setId) ← Domain.useSearchParam "party" (1 : Nat)
+    let defaultParty := (Ref.parse (T := Party) "1").toOption.get (by decide)
+    let party := (Ref.parse (T := Party) (toString id)).toOption.getD defaultParty
+    let (state, retry) ← Domain.useLoad api.getParty.endpoint { party }
+    let summary := match state with
+      | .idle => "Idle"
+      | .initialLoading => "Loading"
+      | .ready page fetching => page.title ++ (if fetching then " (refreshing)" else "")
+      | .failed _ _ => "Failed"
+    pure <| DOM.div {} #[
+      DOM.p {} #[text summary],
+      DOM.button { onPress := some (setId 2) } #[text "Party 2"],
+      DOM.button { onPress := some retry } #[text "Reload"]]
+  element view ()
+
 def app : App where
   api   := api
   pages := [
@@ -88,7 +106,8 @@ def app : App where
     "/sign-in"        ==> signInPage,
     "/parties/new"    ==> hostPartyPage,
     "/parties/:party" ==> partyPage,
-    "/parties/:party/summary" ==> partySummaryPage
+    "/parties/:party/summary" ==> partySummaryPage,
+    "/search" ==> searchPage
   ]
 
 /-- The compiled entry: the app over a host client. -/
@@ -100,8 +119,8 @@ def appProps (shell : LeanReact.Domain.ShellProps) (location : String) (actor : 
     LeanReact.Domain.AppProps := { shell, location, actor }
 def shellProps (generation : Nat) (currentGeneration : Action Nat)
     (framework : Contract.CallError Empty → Action Unit) (navigate : String → Action Unit)
-    (authenticationChanged : Action Unit) : LeanReact.Domain.ShellProps :=
-  { generation, currentGeneration, framework, navigate, refresh := pure (), authenticationChanged }
+    (authenticationChanged : Action Unit) (replace : String → Action Unit) : LeanReact.Domain.ShellProps :=
+  { generation, currentGeneration, framework, navigate, replace, refresh := pure (), authenticationChanged }
 
 /-! ## Entity-scoped invalidation fixture -/
 
@@ -204,7 +223,7 @@ end RsvpWidget
 /-! ## What the surface checks -/
 
 -- Path parameters are page arguments, decoded with the type's wire codec.
-#guard (app.pages.map (·.path)) == ["/sign-up", "/sign-in", "/parties/new", "/parties/:party", "/parties/:party/summary"]
+#guard (app.pages.map (·.path)) == ["/sign-up", "/sign-in", "/parties/new", "/parties/:party", "/parties/:party/summary", "/search"]
 #guard ((app.pages[3]?.map fun page => (page.build [("party", "7")]).isSome) == some true)
 #guard ((app.pages[3]?.map fun page => (page.build [("party", "seven")]).isSome) == some false)
 #guard (LeanReact.Domain.matchRoute "/parties/:party" "/parties/12") == some [("party", "12")]

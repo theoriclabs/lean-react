@@ -44,8 +44,9 @@ open Lean LeanApi LeanApi.Native LeanDb Ontology
 the page's data through the `App` itself, so `refresh` is a no-op here. -/
 def shellProps (generation : Nat) (currentGeneration : LeanReact.Action Nat)
     (framework : Contract.CallError Empty → LeanReact.Action Unit) (navigate : String → LeanReact.Action Unit)
-    (authenticationChanged : LeanReact.Action Unit) : LeanReact.Domain.ShellProps :=
-  { generation, currentGeneration, framework, navigate, refresh := pure (), authenticationChanged }
+    (authenticationChanged : LeanReact.Action Unit) (replace : String → LeanReact.Action Unit := navigate) :
+    LeanReact.Domain.ShellProps :=
+  { generation, currentGeneration, framework, navigate, refresh := pure (), authenticationChanged, replace }
 
 def appProps (shell : LeanReact.Domain.ShellProps) (location : String) (actor : Option String) :
     LeanReact.Domain.AppProps := { shell, location, actor }

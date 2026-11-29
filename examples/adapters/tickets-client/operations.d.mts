@@ -2,25 +2,29 @@
 export type Option<T> = { tag: "none" } | { tag: "some"; value: T };
 export type Result<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 export interface Codec<T> { encode(value: T, path?: (string | number)[]): unknown; decode(value: unknown, path?: (string | number)[]): T }
-export interface HttpOperation<Identity, Input, Output, Error> {
+type OptionalQueryInput<T, K extends keyof T> = Omit<T, K> & { [P in K]?: T[P] | null | undefined };
+export interface QueryParameter { readonly name: string; readonly optional: boolean; readonly enumValues?: readonly string[] }
+export interface HttpOperation<Identity, Input, Output, Error, Progress = never> {
   readonly identity: Identity; readonly kind: "query" | "command"; readonly path: string;
-  readonly method: "GET" | "POST"; readonly params: readonly string[]; readonly body: "envelope" | "plain";
+  readonly method: "GET" | "HEAD" | "DELETE" | "POST" | "PUT" | "PATCH"; readonly params: readonly string[]; readonly body: "envelope" | "plain";
+  readonly queryParams: readonly QueryParameter[];
   readonly maxBodyBytes: number | null; readonly describePolicy: string;
   readonly input: Codec<Input>; readonly output: Codec<Output>; readonly error: Codec<Error>;
   readonly encodeInput: (input: Input) => unknown; readonly decodeOutput: (value: unknown) => Output;
+  readonly decodeProgress?: (value: unknown) => Progress;
   readonly decodeError?: (value: unknown) => Error; readonly errorStatus?: (error: Error) => number;
 }
 export declare class CallFailure extends Error {
   readonly kind: "transport" | "protocol" | "decode" | "incompatible" | "unauthenticated" | "forbidden" | "cancelled";
   readonly code: string; readonly detail: unknown;
 }
-export interface CallOptions { readonly signal?: AbortSignal }
+export interface CallOptions<Progress = never> { readonly signal?: AbortSignal; readonly onProgress?: [Progress] extends [never] ? never : (progress: Progress) => void }
 export interface ClientOptions { readonly baseURL?: string; readonly fetch?: typeof fetch; readonly verify?: boolean }
 export interface ManifestOperation {
   readonly namespace: string; readonly name: string; readonly version: string; readonly kind: "query" | "command";
-  readonly input: unknown; readonly output: unknown; readonly error: unknown;
+  readonly input: unknown; readonly output: unknown; readonly error: unknown; readonly progress?: unknown;
   readonly http: { readonly path: string; readonly method: string; readonly maxBodyBytes: number | null;
-    readonly params?: unknown; readonly body?: string };
+    readonly params?: unknown; readonly queryParams?: readonly QueryParameter[]; readonly body?: string };
   readonly metadata: { readonly title: string; readonly description: string; readonly describePolicy: string;
     readonly publish: { readonly topicField: string; readonly topicPrefix: string; readonly eventName: string; readonly alsoToActorField: string | null } | null;
     readonly issuesStreamTicket: boolean };
@@ -62,5 +66,5 @@ export interface Client {
   verifyManifest(): Promise<void>;
 }
 export declare function createClient(options?: ClientOptions): Client;
-export declare function decodeHttpReply<Identity, Input, Output, Error>(operation: HttpOperation<Identity, Input, Output, Error>, status: number, body: unknown): Result<Output, Error>;
+export declare function decodeHttpReply<Identity, Input, Output, Error, Progress>(operation: HttpOperation<Identity, Input, Output, Error, Progress>, status: number, body: unknown): Result<Output, Error>;
 export declare function canonical(value: unknown): string;

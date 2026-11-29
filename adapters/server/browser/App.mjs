@@ -104,6 +104,10 @@ export function mountDomainApp({root = document.getElementById('root'),
     window.history.pushState({}, '', path);
     update({path: here(), failure: ''});
   };
+  const replace = path => {
+    window.history.replaceState({}, '', path);
+    update({path: here(), failure: ''});
+  };
   const authChanged = () => {
     if (!pending) { checkCookie(); return; }
     csrf = pending.csrf;
@@ -123,7 +127,8 @@ export function mountDomainApp({root = document.getElementById('root'),
     const shell = program[assembly.app.shell](state.generation, action(checkCookie),
       error => action(() => {framework(error); return unit;}),
       path => action(() => {navigate(path); return unit;}),
-      action(() => {authChanged(); return unit;}));
+      action(() => {authChanged(); return unit;}),
+      path => action(() => {replace(path); return unit;}));
     return React.createElement(React.Fragment, null,
       state.failure && React.createElement('p', {role: 'alert'}, state.failure),
       mountElement(component, program[assembly.app.props](shell, state.path, state.actor)));
@@ -134,7 +139,7 @@ export function mountDomainApp({root = document.getElementById('root'),
   const poll = window.setInterval(checkCookie, 250);
   const reactRoot = createRoot(root);
   reactRoot.render(React.createElement(Root));
-  return {client, navigate, snapshot: () => snapshot, checkCookie,
+  return {client, navigate, replace, snapshot: () => snapshot, checkCookie,
     close() {window.clearInterval(poll); window.removeEventListener('focus', checkCookie);
       window.removeEventListener('popstate', popstate); reactRoot.unmount();}};
 }

@@ -74,20 +74,20 @@ private def scalarText (json : Lean.Json) : String :=
   | .arr _ => "?"
 
 -- Length-tagged fields keep the content key unambiguous even with arbitrary string values.
-private def keyPart (value : String) : String := toString value.length ++ ":" ++ value
+def wireKeyPart (value : String) : String := toString value.length ++ ":" ++ value
 
 -- Traversing object fields in key order gives the same key regardless of tree shape.
 -- Use the entries directly so Lean can check that every recursive call gets a smaller value.
 private abbrev JsonFields := Std.DTreeMap.Internal.Impl String (fun _ => Lean.Json)
 
 mutual
-  private def jsonKey (json : Lean.Json) : String :=
+  def wireKey (json : Lean.Json) : String :=
     match json with
     | .null => "null"
     | .bool flag => if flag then "true" else "false"
     | .num n => "#" ++ toString n.mantissa ++ ":" ++ toString n.exponent
     | .str value => "s" ++ value
-    | .arr values => "[" ++ String.join (values.toList.attach.map fun value => keyPart (jsonKey value.val))
+    | .arr values => "[" ++ String.join (values.toList.attach.map fun value => wireKeyPart (wireKey value.val))
     | .obj ⟨⟨fields⟩⟩ => "{" ++ jsonFieldsKey fields
   termination_by sizeOf json
   decreasing_by
@@ -101,7 +101,7 @@ mutual
     match fields with
     | .leaf => ""
     | .inner _ name value left right =>
-      jsonFieldsKey left ++ keyPart name ++ keyPart (jsonKey value) ++ jsonFieldsKey right
+      jsonFieldsKey left ++ wireKeyPart name ++ wireKeyPart (wireKey value) ++ jsonFieldsKey right
   termination_by sizeOf fields
   decreasing_by
     all_goals simp_wf
@@ -110,8 +110,8 @@ end
 
 private def rowKey (value : Lean.Json) : String :=
   match value.getObjVal? "id" with
-  | .ok (id@(.str _)) | .ok (id@(.num _)) => "id:" ++ jsonKey id
-  | _ => "row:" ++ jsonKey value
+  | .ok (id@(.str _)) | .ok (id@(.num _)) => "id:" ++ wireKey id
+  | _ => "row:" ++ wireKey value
 
 /-- Prefer a record's explicit scalar ID, using content for records without one. Repeated
 identities are distinguished by occurrence so even duplicate rows have unique sibling keys. -/
@@ -119,7 +119,7 @@ private def keyedWireRows (items : Array Lean.Json) (render : Lean.Json → Elem
   (items.foldl (init := (({} : Std.TreeMap String Nat), [])) fun (occurrences, rows) value =>
     let key := rowKey value
     let index := occurrences.getD key 0
-    let row := keyed (Key.string (keyPart key ++ toString index)) (render value)
+    let row := keyed (Key.string (wireKeyPart key ++ toString index)) (render value)
     (occurrences.insert key (index + 1), row :: rows)).2.reverse.toArray
 
 private def isReference (version : String) : Bool := version == "ref/2" || version == "entity-id/1"

@@ -40,7 +40,8 @@ function shell(events, generation = 0n) {
   return program['PostViews.shellProps'](generation, action(() => generation),
     error => action(() => {events.push(['framework', error.tag]); return unit;}),
     path => action(() => {events.push(['navigate', path]); return unit;}),
-    action(() => {events.push(['authenticated']); return unit;}));
+    action(() => {events.push(['authenticated']); return unit;}),
+    path => action(() => {events.push(['replace', path]); return unit;}));
 }
 async function mountApp(srv, {location, actor = none, events = [], generation = 0n}) {
   const descriptor = program['PostViews.appComponent'](srv.interpreter);
@@ -75,6 +76,33 @@ test('routes: pages by path, a typed path parameter, and not-found for a bad one
     await app.render({location: '/parties/7'}); await settle();
     assert.equal(srv.requests.at(-1).url, '/parties/7');
     assert.equal(srv.requests.at(-1).method, 'GET');
+  } finally {await app.close();}
+});
+
+test('typed search replaces history and a composable read keeps data, caches, and retries', async () => {
+  const second = deferred();
+  const srv = server(({url}) => url === '/parties/2' ? second.promise : page(visible([]), 'Party one'));
+  const first = '/search?party=1&extra=keep';
+  const app = await mountApp(srv, {location: first});
+  try {
+    await settle();
+    assert.match(app.container.textContent, /Party one/);
+    await press(app.container, 'Party 2');
+    assert.deepEqual(app.events, [['replace', '/search?extra=keep&party=2']]);
+    await app.render({location: app.events[0][1]});
+    assert.match(app.container.textContent, /Party one \(refreshing\)/);
+    second.resolve(page(visible([]), 'Party two'));
+    await settle();
+    assert.match(app.container.textContent, /Party two/);
+    await app.render({location: first});
+    await settle();
+    assert.match(app.container.textContent, /Party one/);
+    assert.deepEqual(srv.requests.map(r => r.url), ['/parties/1', '/parties/2']);
+    await press(app.container, 'Reload');
+    assert.deepEqual(srv.requests.map(r => r.url), ['/parties/1', '/parties/2', '/parties/1']);
+    await app.render({location: first, generation: 1n});
+    await settle();
+    assert.equal(srv.requests.length, 4, 'the new auth generation gets its own query cache');
   } finally {await app.close();}
 });
 

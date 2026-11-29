@@ -116,5 +116,5 @@ end LeanReact.Domain
 namespace LeanReact
 -- The endpoint surface under `open LeanReact`.
 export LeanReact.Domain (App PageRoute Feedback notice navigate Render RenderConfig render renderWith
-  viewTable facetTabs facetSelect)
+  viewTable facetTabs facetSelect useSearchParam useLoad NavMode LoadState LoadOptions)
 end LeanReact
