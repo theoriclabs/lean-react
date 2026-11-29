@@ -1,4 +1,5 @@
 import LeanReact.Domain.App
+import LeanReact.Domain.Command
 import LeanReact.Program.Cmd
 
 /-! # Typed server calls from declarative components (P6)
@@ -23,7 +24,7 @@ domain error, so `update` must handle every failure the server declares. Transpo
 `Contract.Interpreter Action` an `App` is mounted with (the generated client over `fetch`). -/
 
 namespace LeanReact.Program.Cmd
-open LeanApi.Core LeanReact.Domain
+open LeanApi.Core LeanReact.Domain Ontology
 
 /-- Call `endpoint` with `input`; the typed result arrives as a message. -/
 def call (client : Contract.Interpreter Action) (endpoint : Endpoint I E O) (input : I)
@@ -38,5 +39,21 @@ def callBound (client : Contract.Interpreter Action) (endpoint : Endpoint I E O)
   match endpointInput endpoint.operation.contract.inputCodec (endpointBindings endpoint []) with
   | .ok input => call client endpoint input toMsg
   | .error errors => .task (pure (some (toMsg (.error (.decode errors)))))
+
+/-- Send typed progress messages as the request runs and one typed terminal message. The
+program host owns the request lifetime and aborts it when the program unmounts. -/
+def callWithProgress (stream : CommandStream) (endpoint : Endpoint I E O) (input : I)
+    (progress : Codec P) (onProgress : P → Msg) (onResult : Contract.CallResult O E → Msg) :
+    Cmd Msg :=
+  .stream (Command.key endpoint) fun active emit => do
+    let transport := stream active.request fun wire => do
+      if ← active.request.cancelled then return
+      match progress.decode wire with
+      | .ok stage => emit (onProgress stage)
+      | .error errors =>
+        emit (onResult (.error (.decode errors)))
+        active.cancel
+    let result ← Command.callChecked endpoint input (some transport)
+    pure (some (onResult result))
 
 end LeanReact.Program.Cmd

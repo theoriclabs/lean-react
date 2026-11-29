@@ -9,6 +9,7 @@ private def bridge (moduleName : String) (name : Lean.Name) (exportName : String
 
 /-- Reusable React bindings. The application chooses the module path from its generated ESM. -/
 def intrinsics (moduleName : String) : Array LeanJS.Intrinsic := #[
+  bridge moduleName `LeanReact.Internal.parseJsonWith "parseJson" 3,
   bridge moduleName `LeanReact.Action.pure "actionPure" 2,
   bridge moduleName `LeanReact.Action.bind "actionBind" 4,
   bridge moduleName `LeanReact.Action.map "actionMap" 4,

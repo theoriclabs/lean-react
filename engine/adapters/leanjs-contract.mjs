@@ -67,7 +67,7 @@ export function createJsonBridge(program) {
   return Object.freeze({toLean, fromLean});
 }
 
-export function createContractInterpreter({program, client, request}) {
+export function createContractInterpreter({program, client, request, onProgress}) {
   const json = createJsonBridge(program);
   const frameworkError = program['Contract.Browser.frameworkError'];
   if (typeof frameworkError !== 'function') throw new TypeError('Compile Contract.Browser.frameworkError');
@@ -87,7 +87,31 @@ export function createContractInterpreter({program, client, request}) {
         signal = controller.signal;
         if (signal.aborted) return ctor('Except.error', [frameworkError(null, 'cancelled', 'request.cancelled', nativeIdentity, nativeIdentity)]);
       }
-      const response = await client.call(operation.identity, operation.input.decode(wireInput), {signal});
+      const options = {signal};
+      let progress;
+      let failure, accepting = true;
+      if (onProgress && typeof operation.decodeProgress === 'function') {
+        options.onProgress = value => {
+          // The HTTP client delivers frames synchronously. Drain deferred Lean Actions in
+          // frame order before settling the terminal result, even when frames share a chunk.
+          if (!accepting || signal?.aborted) return;
+          progress = (progress ?? Promise.resolve()).then(() => {
+            if (!failure && !signal?.aborted) return runAction(onProgress(json.toLean(value)));
+          }).catch(error => {
+            failure = {error};
+            accepting = false;
+          });
+        };
+      }
+      let response;
+      try {
+        response = await client.call(operation.identity, operation.input.decode(wireInput), options);
+      } finally {
+        accepting = false;
+        if (progress) await progress;
+      }
+      if (failure) throw failure.error;
+      if (signal?.aborted) return ctor('Except.error', [frameworkError(null, 'cancelled', 'request.cancelled', nativeIdentity, nativeIdentity)]);
       const codec = response.ok ? outputCodec : errorCodec;
       const wire = response.ok ? operation.output.encode(response.value) : operation.error.encode(response.error);
       const decoded = codec.fields[2](json.toLean(wire));

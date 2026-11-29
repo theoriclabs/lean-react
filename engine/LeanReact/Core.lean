@@ -2,6 +2,18 @@ import Lean
 
 namespace LeanReact
 
+-- Pass the constructors so this works in any compiled module, including one that only
+-- exports a component. The browser intrinsic has no dependency on that module's exports.
+def Internal.parseJsonWith (object : Array (String × Lean.Json) → Lean.Json)
+    (number : Int → Nat → Lean.Json) (source : String) : Except String Lean.Json :=
+  let _ := (object, number)
+  Lean.Json.parse source
+
+/-- Parse JSON without narrowing its numbers to JavaScript doubles. -/
+def parseJson (source : String) : Except String Lean.Json :=
+  Internal.parseJsonWith (fun entries => Lean.Json.mkObj entries.toList)
+    (fun mantissa exponent => .num ⟨mantissa, exponent⟩) source
+
 /-- Deferred host work. Native IO is only available through the explicit reference adapter. -/
 structure Action (α : Type) where
   ofIO ::
@@ -173,6 +185,9 @@ structure KeyEvent where
   «repeat» : Bool := false
   deriving Repr, BEq
 
+def KeyEvent.isSubmitShortcut (event : KeyEvent) : Bool :=
+  event.key == "Enter" && (event.ctrl || event.metaKey) && !event.alt && !event.shift
+
 /-- Whether a key handler stops the browser default. Only a synchronous result can prevent it. -/
 inductive KeyOutcome where
   | «continue»
@@ -259,6 +274,7 @@ inductive Attribute where
   | pointerDown (handler : PointerEvent → Action Unit) (capture : Bool)
   | pointerMove (handler : PointerEvent → Action Unit)
   | pointerUp (handler : PointerEvent → Action Unit)
+  | pointerCancel (handler : PointerEvent → Action Unit)
   /-- The page does not scroll while the handler runs on this element (the default is prevented). -/
   | wheel (handler : WheelEvent → Action Unit)
   /-- The browser default (navigation) is always prevented before the handler runs. -/

@@ -1,5 +1,8 @@
 import LeanReact.Core
+import LeanReact.Cell
+import LeanReact.Program.Effects
 import LeanContract.CallFailure
+import LeanJS.StackSafe
 
 namespace LeanReact
 
@@ -64,6 +67,87 @@ structure ResourceRequest where
   cancelled : Action Bool
   /-- Register cleanup for replacement/unmount; a late registration runs immediately. -/
   onCleanup : Action Unit → Action Unit
+
+namespace Internal
+
+/-- The lifetime of an explicitly started request. Retiring it makes retained callbacks inert. -/
+structure ManagedRequest where
+  request : ResourceRequest
+  finish : Action Bool
+  cancel : Action Unit
+
+structure RequestScopeState where
+  mounted : Bool := false
+  generation : Nat := 0
+  active : List (Nat × List (Action Unit)) := []
+
+structure RequestScope where
+  private cell : Cell RequestScopeState
+
+def RequestScope.isMounted (scope : RequestScope) : Action Bool :=
+  scope.cell.read.map (·.mounted)
+
+/-- Balance the Action sequence so retiring many streams at once uses logarithmic stack depth. -/
+@[leanjs_stack_safe] private def releaseSlice (cleanups : Array (Action Unit)) (start count : Nat) :
+    Action Unit :=
+  match count with
+  | 0 => pure ()
+  | 1 => Program.Effects.spawn (cleanups[start]?.getD (pure ()))
+  | n + 2 =>
+    let half := (n + 2) / 2
+    releaseSlice cleanups start half *> releaseSlice cleanups (start + half) (n + 2 - half)
+termination_by count
+decreasing_by all_goals omega
+
+private def releaseRequests (cleanups : List (Action Unit)) : Action Unit :=
+  releaseSlice cleanups.toArray 0 cleanups.length
+
+private def RequestScope.clear (scope : RequestScope) (unmount : Bool) : Action Unit := do
+  let cleanups ← scope.cell.modifyGet fun state =>
+    (state.active.flatMap Prod.snd, { state with active := [], mounted := state.mounted && !unmount })
+  releaseRequests cleanups
+
+def RequestScope.cancelAll (scope : RequestScope) : Action Unit :=
+  scope.clear false
+
+/-- Start an explicit request, optionally superseding all earlier requests. The old tokens are
+retired before cleanup runs, including when cleanup is asynchronous or re-enters the scope. -/
+def RequestScope.start (scope : RequestScope) (key : Key) (replace : Bool := false) :
+    Action (Option ManagedRequest) := do
+  let started ← scope.cell.modifyGet fun state =>
+    if !state.mounted then (none, state)
+    else
+      let gen := state.generation + 1
+      let (active, cleanups) := if replace then ([], state.active.flatMap Prod.snd) else (state.active, [])
+      (some (gen, cleanups), { state with generation := gen, active := (gen, []) :: active })
+  let some (generation, cleanups) := started | return none
+  releaseRequests cleanups
+  let remove := scope.cell.modifyGet fun state =>
+    let current := state.active.lookup generation
+    (current, { state with active := state.active.filter (fun entry => entry.1 != generation) })
+  let request : ResourceRequest := {
+    token := ⟨key, generation⟩
+    cancelled := scope.cell.read.map fun state => (state.active.lookup generation).isNone
+    onCleanup := fun cleanup => do
+      let registered ← scope.cell.modifyGet fun state =>
+        if (state.active.lookup generation).isNone then (false, state)
+        else (true, { state with active := state.active.map fun (gen, actions) =>
+          (gen, if gen == generation then cleanup :: actions else actions) })
+      unless registered do cleanup }
+  return some {
+    request
+    finish := remove.map Option.isSome
+    cancel := do releaseRequests ((← remove).getD []) }
+
+def useRequestScope : Hook RequestScope := do
+  let cell ← useCell ({} : RequestScopeState) "request.scope"
+  let scope : RequestScope := ⟨cell⟩
+  useEffect #[] (do
+    cell.modifyGet fun state => ((), { state with mounted := true })
+    pure (scope.clear true)) "request.scope.lifetime"
+  pure scope
+
+end Internal
 
 structure Resource (Value Error : Type) where
   state : ResourceState Value Error

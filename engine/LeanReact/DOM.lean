@@ -15,7 +15,7 @@ inductive StyleProp where
   | paddingBottom | paddingLeft | paddingRight | paddingTop | pointerEvents | position | resize
   | right | textAlign | textDecoration | textOverflow | textTransform | top | transform
   | transition | userSelect | verticalAlign | visibility | whiteSpace | width | zIndex
-  | borderSpacing | fontVariantNumeric | tableLayout
+  | borderSpacing | fontVariantNumeric | tableLayout | touchAction
   deriving Repr, BEq, DecidableEq
 
 def StyleProp.name : StyleProp → String
@@ -44,6 +44,7 @@ def StyleProp.name : StyleProp → String
   | .transition => "transition" | .userSelect => "userSelect" | .verticalAlign => "verticalAlign"
   | .visibility => "visibility" | .whiteSpace => "whiteSpace" | .width => "width" | .zIndex => "zIndex"
   | .borderSpacing => "borderSpacing" | .fontVariantNumeric => "fontVariantNumeric" | .tableLayout => "tableLayout"
+  | .touchAction => "touchAction"
 
 /-- Common attributes have typed event payloads; control-only props are kept on the control's props.
 `onKeyDown` returns a `KeyOutcome`; handlers returning `Action Unit` coerce to `.continue`. -/
@@ -80,6 +81,7 @@ structure Props where
   onPointerDown : Option (PointerEvent → Action Unit) := none
   onPointerMove : Option (PointerEvent → Action Unit) := none
   onPointerUp : Option (PointerEvent → Action Unit) := none
+  onPointerCancel : Option (PointerEvent → Action Unit) := none
   /-- Capture the pointer on `onPointerDown`, for drags that leave the element. -/
   capturePointer : Bool := false
   /-- Prevents page scrolling over this element while it handles the wheel. -/
@@ -127,6 +129,7 @@ def Props.attributes (props : Props) : Array Attribute :=
   handler props.onScroll .scroll ++
   handler props.onPointerDown (Attribute.pointerDown · props.capturePointer) ++
   handler props.onPointerMove .pointerMove ++ handler props.onPointerUp .pointerUp ++
+  handler props.onPointerCancel .pointerCancel ++
   handler props.onWheel .wheel
 
 def div (props : Props := {}) (children : Array Element := #[]) : Element := node "div" props.attributes children
