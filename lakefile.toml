@@ -57,3 +57,4 @@ root = "LeanReactCli"
 [[lean_lib]]
 name = "LeanReactServer"
 srcDir = "adapters/server"
+roots = ["LeanReactServer", "LeanReactServer.DbApiAdapter"]

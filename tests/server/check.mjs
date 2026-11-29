@@ -19,13 +19,7 @@ root = "Server"
 await run('lake', [`--file=${config}`, 'exe', 'leanreact_server_checks', out], {cwd, env});
 
 await copyFile(resolve(cwd, 'adapters/server/browser/App.mjs'), join(out, 'entry.mjs'));
-try {
-  await copyFile(resolve(cwd, 'adapters/server/browser/CodeEditor.mjs'), join(out, 'CodeEditor.mjs'));
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
-  // The isolated server track can verify the generated entry before the widget track lands.
-  await writeFile(join(out, 'CodeEditor.mjs'), 'export function registerCodeEditor() {}\n');
-}
+await copyFile(resolve(cwd, 'adapters/server/browser/CodeEditor.mjs'), join(out, 'CodeEditor.mjs'));
 const runtime = {
   'actions.mjs': 'engine/runtime/actions.mjs',
   'leanjs-react.mjs': 'engine/adapters/leanjs-react.mjs',

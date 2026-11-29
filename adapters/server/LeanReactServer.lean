@@ -364,9 +364,30 @@ def AccountsApp.main {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile]
       app.withService bundle config (fun service => LeanApi.serve service { host := config.host, port := config.port }) shell)
     args config
 
+/-- Emit from the checked publication so the browser receives the progress codecs
+    negotiated by the served routes. -/
+def PublicPagesApp.emitClient {s} [IsSchema s] (app : PublicPagesApp s) (out : System.FilePath) : IO Unit := do
+  let .ok codecs := Contract.Http.codecs
+    | throw (IO.userError "contract codec assembly failed")
+  let .ok publication := app.native.build codecs
+    | throw (IO.userError "app publication assembly failed")
+  let routes : List Contract.Generate.ClientRoute := publication.publications.map fun p => {
+    identity := p.publicInfo.operation.identity
+    method := p.route.methodName
+    path := p.route.path
+    params := p.route.params
+    queryParams := p.route.queryParams
+    body := match p.route.format with | .plain => "plain" | .envelope => "envelope" }
+  let progress := publication.publications.filterMap fun p =>
+    p.progressSchema.map (p.publicInfo.operation.identity, ·)
+  let client := fun directory => Contract.Generate.emitClient publication.manifest codecs
+    (publication.publications.map (·.errorStatus)) directory "./runtime" (routes := routes)
+    (manifestOverride := some publication.manifestJson) (progressSchemas := progress)
+  emitBrowser client app.browser [] out
+
 def PublicPagesApp.main {s} [IsSchema s] (app : PublicPagesApp s) (args : List String)
     (config : AppConfig := {}) (shell : Shell := {}) : IO UInt32 :=
-  runApp s app.native.migrations (emitBrowser app.native.emitClient app.browser [])
+  runApp s app.native.migrations app.emitClient
     (fun config => do
       let bundle ← app.browser.locate
       app.withService bundle config (fun service => LeanApi.serve service { host := config.host, port := config.port }) shell)

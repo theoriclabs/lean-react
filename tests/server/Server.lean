@@ -273,6 +273,27 @@ def publicRunner (out : System.FilePath) (postgresUrl : Option String) : IO Unit
           "public PostgreSQL runner failed to commit while subscribed") { renderHtml := true }
   IO.println s!"PASS: public {if postgresUrl.isSome then "PostgreSQL" else "SQLite"} runner and same-pool preload"
 
+def progressClient (out : System.FilePath) : IO Unit := do
+  let native := { Wave4Pages.server.native with build := fun codecs => do
+    let normal ← Wave4Pages.server.native.build codecs
+    let command := Wave4Pages.appendCard.operation.contract
+    let binding := route_binding% post "/cards" Wave4Pages.appendCard.operation
+    let streamed := TrustedAdapter.commandWithProgressAt codecs command Nat
+      (fun _ _ reporter => do
+        if ← reporter.emit 7 then return .ok ()
+        return .error .cancelled)
+      (fun _ _ _ _ => pure ()) nofun binding
+    Application.create (normal.publications.map fun p =>
+      if p.publicInfo.operation.identity == command.identity then streamed else p) }
+  let app := { Wave4Pages.server with native }
+  let client := out / "progress"
+  app.emitClient client
+  let generated ← IO.FS.readFile (client / "operations.mjs")
+  let manifest ← IO.FS.readFile (client / "manifest.json")
+  check (generated.contains "decodeProgress:" && manifest.contains "\"progress\":")
+    "the public server's generated client lost the published progress schema"
+  IO.println "PASS: public server client emits its advertised progress codec"
+
 end ServerChecks
 
 def main (args : List String) : IO Unit := do
@@ -280,4 +301,6 @@ def main (args : List String) : IO Unit := do
   IO.FS.createDirAll out
   ServerChecks.sqlite out
   ServerChecks.publicRunner out none
-  if let some url := args[1]? then ServerChecks.publicRunner out (some url)
+  ServerChecks.progressClient out
+  let postgresUrl ← IO.getEnv "LEANREACT_TEST_PG_URL"
+  if let some url := postgresUrl.or args[1]? then ServerChecks.publicRunner out (some url)
