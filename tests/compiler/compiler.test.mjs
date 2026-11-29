@@ -19,6 +19,25 @@ const arrays = [[], [1n,2n,3n], [9007199254740993n,5n]];
 const str = x => String(x);
 const natArray = xs => xs.map(str);
 
+test('exact signed formatting compiles to LeanJS', () => {
+  const fixed = p['Int.formatFixed'];
+  const ratio = p['Int.formatRatio'];
+  const percent = p['Int.formatSignedPercent'];
+  const flag = value => ctor(value ? 'Bool.true' : 'Bool.false');
+  assert.equal(fixed(2650n, 3n, ' μs', flag(false)), '2.650 μs');
+  assert.equal(fixed(-3n, 4n, '', flag(false)), '-0.0003');
+  assert.equal(fixed(-9223372036854775808n, 3n, '', flag(false)), '-9223372036854775.808');
+  assert.equal(fixed(18n, 1n, '%', flag(true)), '+1.8%');
+  assert.equal(ratio(-1n, 8n, 2n), '-0.13');
+  assert.equal(ratio(-1n, -8n, 2n), '0.13');
+  assert.equal(ratio(1999n, 1000n, 2n), '2.00');
+  assert.equal(ratio(-1n, 1000n, 2n), '0.00');
+  assert.equal(ratio(1n, 0n, 2n), '—');
+  assert.equal(percent(-43n, 1000n, 1n), '-4.3%');
+  assert.equal(percent(18n, 1000n, 1n), '+1.8%');
+  assert.equal(percent(1n, 0n, 1n), '—');
+});
+
 // The generator, palette and digests mirror tests/compiler/Native.lean exactly.
 const next = (seed, bound) => {
   seed = (seed * 1103515245n + 12345n) % 2147483648n;

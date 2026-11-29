@@ -137,6 +137,101 @@ def listingView : LeanReact.Element :=
   LeanReact.fragment #[match listings with | row :: _ => render row | [] => LeanReact.empty,
     render (none : Option Nat), render (some (12 : Int))]
 
+/-! ## Typed tables, facets and exact wire decimals -/
+
+section ViewTables
+open LeanReact
+
+private def timingJson (id : String) (mantissa : Int) (exponent : Nat) : Lean.Json :=
+  .mkObj [("id", .str id), ("time", .num ⟨mantissa, exponent⟩)]
+
+def timingsWire (updated : Bool) : Element :=
+  let duplicate := timingJson "c" 265 2
+  let rows := if updated then #[timingJson "b" 0 2, duplicate, timingJson "a" (-3) 4, duplicate]
+    else #[timingJson "a" 265 2, timingJson "b" (-4) 3, duplicate, duplicate]
+  renderWire {} false (.list (.record [("id", .string), ("time", .integer)])) (.arr rows)
+
+inductive TimingSort where
+  | name | time
+  deriving BEq
+
+inductive Hardware where
+  | h200 | b200
+  deriving BEq
+
+private def timingRows : Program.KeyedTable Nat Int :=
+  Program.KeyedTable.reconcile [(2, 2650), (1, 3700), (3, 2650)] [(1, 4300)]
+
+#guard ((timingRows.filter (· < 3000)).sortBy (· ≤ ·)).keys == [2, 3]
+#guard (timingRows.groupBy (· / 1000)).map (fun (group, rows) => (group, rows.keys)) == [(2, [2, 3]), (4, [1])]
+
+private def timingColumns : List (Column (Nat × Int) TimingSort) := [
+  {
+    id := "name"
+    header := "Kernel"
+    sortKey := some .name
+    cell := fun (id, _) => DOM.button {} #[text ("Kernel " ++ toString id)] },
+  {
+    id := "time"
+    header := "Time"
+    sortKey := some .time
+    align := .right
+    numeric := true
+    cell := fun (_, raw) => text (raw.formatFixed 3 " μs") }]
+
+def timingsTable : Component Unit := component fun _ => do
+  let sort ← useState (TimingSort.time, OrderDir.asc) "timing.sort"
+  let hardware ← useState Hardware.h200 "timing.hardware"
+  let activated ← useState "" "timing.activated"
+  let ordered := match sort.value with
+    | (.time, .asc) => timingRows.sortBy (· ≤ ·)
+    | (.time, .desc) => timingRows.sortBy (· ≥ ·)
+    | (.name, _) => timingRows
+  let rows := if hardware.value == .h200 then ordered.entries.toArray else #[]
+  let facet : FacetProps Hardware := {
+    label := "Hardware"
+    selected := hardware.value
+    options := #[
+      ⟨.h200, "h200", "H200"⟩, ⟨.b200, "b200", "B200"⟩]
+    onChange := hardware.set }
+  pure <| fragment #[
+    facetTabs facet,
+    facetSelect { facet with label := "Choose hardware" },
+    viewTable {
+      rows
+      rowKey := fun row => toString row.1
+      columns := timingColumns
+      sort := some sort.value
+      onSort := some fun key =>
+        sort.set (key, if key == sort.value.1 && sort.value.2 == .asc then .desc else .asc)
+      onRowClick := some fun row => activated.set ("Picked kernel " ++ toString row.1)
+      isFetching := sort.value.2 == .desc
+      ariaLabel := some "Timings"
+      empty := text "No timings" },
+    DOM.p {} #[text activated.value]]
+
+def traceTable (count : Nat) : Element :=
+  viewTable {
+    rows := Array.range count
+    rowKey := toString
+    columns := ([{ id := "pc", header := "PC", cell := fun pc => text (toString pc) }] : List (Column Nat TimingSort))
+    virtualize := some { height := 100, rowHeight := 20, overscan := 2 }
+    ariaLabel := some "Trace"
+    empty := text "No trace" }
+
+def groupedTable : Element :=
+  match timingRows.groupBy (· / 1000) with
+  | [] => empty
+  | (_, table) :: _ =>
+    viewTable (ViewTableProps.ofKeyedTable table toString
+      [{
+         id := "raw"
+         header := "Time"
+         sortKey := some TimingSort.time
+         cell := fun raw => text (Int.formatFixed raw 3 " μs") }] (text "No timings"))
+
+end ViewTables
+
 /-! ## The mounted app with request-scoped transports -/
 
 def appWithRequests (client : Contract.Interpreter LeanReact.Action)

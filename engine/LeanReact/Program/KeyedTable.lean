@@ -102,6 +102,22 @@ def reconcile {Id Row : Type} [BEq Id]
     (server : List (Id × Row)) (optimistic : List (Id × Row)) : KeyedTable Id Row :=
   optimistic.foldl (fun table entry => table.upsert entry.1 entry.2) (ofList server)
 
+/-- Keep rows satisfying the predicate, preserving their keys and order. -/
+def filter {Id Row : Type} (table : KeyedTable Id Row) (keep : Row → Bool) : KeyedTable Id Row :=
+  ⟨table.entries.filter (fun entry => keep entry.2)⟩
+
+/-- Stable sort by a non-strict row comparator, preserving the stored keys. -/
+def sortBy {Id Row : Type} (table : KeyedTable Id Row) (le : Row → Row → Bool) : KeyedTable Id Row :=
+  ⟨table.entries.mergeSort (fun a b => le a.2 b.2)⟩
+
+/-- Group by a row projection. Groups are ordered by key and keep the original row order. -/
+def groupBy {Id Row Group : Type} [Ord Group] (table : KeyedTable Id Row) (group : Row → Group) :
+    List (Group × KeyedTable Id Row) :=
+  let buckets := table.entries.foldl (init := ({} : Std.TreeMap Group (List (Id × Row)))) fun acc entry =>
+    let key := group entry.2
+    acc.insert key (entry :: acc.getD key [])
+  buckets.toList.map fun (key, entries) => (key, ⟨entries.reverse⟩)
+
 /-- Render all rows with React keys derived from `Id`. -/
 def view {Id Row Msg : Type} (table : KeyedTable Id Row)
     (key : Id → String) (render : Id → Row → Html Msg)
@@ -230,6 +246,14 @@ theorem erase_uniqueKeys {Id Row : Type} [BEq Id] [LawfulBEq Id]
     {table : KeyedTable Id Row} (h : table.UniqueKeys) (id : Id) :
     (table.erase id).UniqueKeys :=
   nodup_keys_eraseEntries h
+
+theorem filter_uniqueKeys {Id Row : Type} {table : KeyedTable Id Row} (h : table.UniqueKeys) (keep : Row → Bool) :
+    (table.filter keep).UniqueKeys :=
+  List.Nodup.sublist (List.filter_sublist.map Prod.fst) h
+
+theorem sortBy_uniqueKeys {Id Row : Type} {table : KeyedTable Id Row} (h : table.UniqueKeys) (le : Row → Row → Bool) :
+    (table.sortBy le).UniqueKeys :=
+  h.perm ((List.mergeSort_perm _ _).symm.map Prod.fst)
 
 private theorem foldl_upsert_uniqueKeys {Id Row α : Type} [BEq Id] [LawfulBEq Id]
     (key : α → Id) (val : α → Row) (xs : List α) (init : KeyedTable Id Row)

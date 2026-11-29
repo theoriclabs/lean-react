@@ -48,25 +48,34 @@ structure VirtualListProps where
   key : Nat → Key := Key.nat
   ariaLabel : Option String := none
   className : Option String := none
+  /-- Custom layout receives the heights before and after the window, in pixels, and the
+  keyed visible rows. It places the rows and spacer elements inside the scroll viewport. -/
+  layout : Option (Nat → Nat → Array Element → Element) := none
 
 def VirtualList : Component VirtualListProps := Component.named "stable:LeanReact.VirtualList" <| component fun props => do
   let scroll ← useState (0 : Nat) "virtual.scrollTop"
   let (first, stop) := visibleRange props.count props.rowHeight props.height props.overscan scroll.value
+  let row := if props.layout.isSome then props.row else fun index =>
+    DOM.div {
+      role := some "listitem"
+      data := #[("index", toString index)]
+      style := #[(.position, "absolute"), (.top, px (index * props.rowHeight)), (.left, "0"), (.right, "0"),
+        (.height, px props.rowHeight)] } #[props.row index]
   let rows := (Array.range (stop - first)).map fun offset =>
     let index := first + offset
-    keyed (props.key index) <| DOM.div {
-        role := some "listitem"
-        data := #[("index", toString index)]
-        style := #[(.position, "absolute"), (.top, px (index * props.rowHeight)), (.left, "0"), (.right, "0"),
-          (.height, px props.rowHeight)] } #[props.row index]
+    keyed (props.key index) (row index)
+  let content := match props.layout with
+    | some layout => layout (first * props.rowHeight) ((props.count - stop) * props.rowHeight) rows
+    | none => DOM.div {
+        role := some "list"
+        style := #[(.position, "relative"), (.height, px (props.count * props.rowHeight))] } rows
   pure <| DOM.div {
       className := props.className
       ariaLabel := props.ariaLabel
       tabIndex := some 0
       data := #[("virtual", "list"), ("first", toString first), ("stop", toString stop)]
       style := #[(.height, px props.height), (.overflowY, "auto"), (.position, "relative")]
-      onScroll := some fun event => scroll.set event.scrollTop.toNat } #[
-    DOM.div { role := some "list", style := #[(.position, "relative"), (.height, px (props.count * props.rowHeight))] } rows]
+      onScroll := some fun event => scroll.set event.scrollTop.toNat } #[content]
 
 /-- A list of `count` fixed-height rows that renders only the visible window. -/
 def virtualList (props : VirtualListProps) : Element := element VirtualList props

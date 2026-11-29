@@ -13,7 +13,8 @@ Core `Char.isDigit`/`isAlpha`/`isUpper`/`isLower`/`isAlphanum`/`toUpper`/`toLowe
 portable. Core `startsWith`, `endsWith`, `replace`, `trimAscii` and `lines` work on
 `String.Slice`; their portable counterparts here (`hasPrefix`, `hasSuffix`, `replaceAll`,
 `trimWhitespace`, `splitLines`, `splitWords`) return `String`s. Number formatting
-(`Nat.formatGrouped`, `Nat.formatRatio`, `Nat.formatPercent`) is ordinary portable Lean.
+(`Nat.formatGrouped`, `Nat.formatRatio`, `Int.formatFixed`, and signed ratios and
+percentages) is ordinary portable Lean.
 -/
 
 namespace String
@@ -78,16 +79,21 @@ def formatGrouped (n : Nat) (separator : String := ",") : String :=
     let lead := if i != 0 && (count - i) % 3 == 0 then separator.toList.reverse else []
     digit :: (lead ++ out)) []).reverse |> String.ofList
 
+private def formatFixed (raw digits : Nat) : String :=
+  let magnitude := toString raw
+  if digits == 0 then magnitude else
+  let split := magnitude.length - digits
+  let whole := if split == 0 then "0" else magnitude.takeScalars split
+  let padding := String.ofList (List.replicate (digits - magnitude.length) '0')
+  whole ++ "." ++ padding ++ magnitude.dropScalars split
+
+private def roundRatio (num den digits : Nat) : Nat :=
+  (2 * num * 10 ^ digits + den) / (2 * den)
+
 /-- `num / den` rounded half up to `digits` decimals, without `Float`: `formatRatio 2520 200 2`
 is `12.60`. A zero denominator gives `"—"`. -/
 def formatRatio (num den : Nat) (digits : Nat) : String :=
-  if den == 0 then "—" else
-  let scale := 10 ^ digits
-  let scaled := (2 * num * scale + den) / (2 * den)
-  let whole := toString (scaled / scale)
-  if digits == 0 then whole else
-  let fraction := toString (scaled % scale)
-  whole ++ "." ++ String.ofList (List.replicate (digits - fraction.length) '0') ++ fraction
+  if den == 0 then "—" else (roundRatio num den digits).formatFixed digits
 
 /-- `num / den` as a percentage with `digits` decimals: `formatPercent 1 3 1` is `33.3%`. -/
 def formatPercent (num den : Nat) (digits : Nat) : String :=
@@ -100,6 +106,27 @@ namespace Int
 /-- `Nat.formatGrouped` with a leading `-` for negative values. -/
 def formatGrouped (n : Int) (separator : String := ",") : String :=
   (if n < 0 then "-" else "") ++ n.natAbs.formatGrouped separator
+
+/-- Format signed raw units of `10^-digits` exactly, with trailing zeroes and a literal suffix.
+Set `showPlus := true` to prefix positive values with `+`. For example, `formatFixed 2650 3 " μs"`
+gives `"2.650 μs"`, and `formatFixed 18 1 "%" true` gives `"+1.8%"`. -/
+def formatFixed (raw : Int) (digits : Nat) (suffix : String := "") (showPlus : Bool := false) : String :=
+  let sign := if raw < 0 then "-" else if showPlus && raw > 0 then "+" else ""
+  sign ++ raw.natAbs.formatFixed digits ++ suffix
+
+private def roundedRatio (num den : Int) (digits : Nat) : Int :=
+  let raw := Int.ofNat (Nat.roundRatio num.natAbs den.natAbs digits)
+  if (num < 0) != (den < 0) then -raw else raw
+
+/-- `num / den` rounded to `digits` decimals, with ties away from zero. A zero denominator
+gives `"—"`. Values that round to zero have no sign. -/
+def formatRatio (num den : Int) (digits : Nat) : String :=
+  if den == 0 then "—" else (roundedRatio num den digits).formatFixed digits
+
+/-- The rounded percentage of `num / den` with a sign on nonzero results.
+A zero denominator gives `"—"`. -/
+def formatSignedPercent (num den : Int) (digits : Nat) : String :=
+  if den == 0 then "—" else (roundedRatio (100 * num) den digits).formatFixed digits "%" true
 
 end Int
 

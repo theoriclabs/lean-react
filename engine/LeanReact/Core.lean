@@ -268,6 +268,9 @@ inductive Attribute where
   /-- An anchor click handled in place: unmodified primary clicks on same-origin `href`s prevent the
   browser navigation and run the handler; other clicks keep the default. -/
   | navigate (handler : Action Unit)
+  /-- A focusable table row activated by click or, when focused, by Enter or Space.
+  Nested interactive controls handle their own events. -/
+  | activateRow (handler : Action Unit)
 
 /-- A fully evaluated native inspection tree. It is not the browser representation. -/
 inductive RenderedTree where

@@ -77,7 +77,11 @@ def RenderedTree.byTestId? (tree : LeanReact.RenderedTree) (testId : String) : O
 /-- Event dispatch on one inspected node's attributes: every matching handler runs in attribute order.
 This models a single target, not browser bubbling; `dispatchSubmit` stands for an already prevented default. -/
 def dispatchPress (attributes : Array Attribute) (event : PressEvent := {}) : IO Unit := do
-  for attr in attributes do if let .press handler := attr then (handler event).runIO
+  for attr in attributes do
+    match attr with
+    | .press handler => (handler event).runIO
+    | .activateRow work => work.runIO
+    | _ => pure ()
 def dispatchChange (attributes : Array Attribute) (event : ChangeEvent) : IO Unit := do
   for attr in attributes do if let .change handler := attr then (handler event).runIO
 def dispatchInput (attributes : Array Attribute) (event : InputEvent) : IO Unit := do
@@ -107,8 +111,14 @@ def dispatchNavigate (attributes : Array Attribute) : IO Unit := do
 def dispatchKeyDown (attributes : Array Attribute) (event : KeyEvent) : IO KeyOutcome := do
   let mut outcome := KeyOutcome.continue
   for attr in attributes do
-    if let .keyDown handler := attr then
+    match attr with
+    | .keyDown handler =>
       if (← (handler event).runIO) == .preventDefault then outcome := .preventDefault
+    | .activateRow work =>
+      if event.key == "Enter" || event.key == " " then
+        if !event.«repeat» then work.runIO
+        outcome := .preventDefault
+    | _ => pure ()
   pure outcome
 
 end LeanReact.Reference

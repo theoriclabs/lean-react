@@ -15,6 +15,7 @@ inductive StyleProp where
   | paddingBottom | paddingLeft | paddingRight | paddingTop | pointerEvents | position | resize
   | right | textAlign | textDecoration | textOverflow | textTransform | top | transform
   | transition | userSelect | verticalAlign | visibility | whiteSpace | width | zIndex
+  | borderSpacing | fontVariantNumeric | tableLayout
   deriving Repr, BEq, DecidableEq
 
 def StyleProp.name : StyleProp → String
@@ -42,6 +43,7 @@ def StyleProp.name : StyleProp → String
   | .textTransform => "textTransform" | .top => "top" | .transform => "transform"
   | .transition => "transition" | .userSelect => "userSelect" | .verticalAlign => "verticalAlign"
   | .visibility => "visibility" | .whiteSpace => "whiteSpace" | .width => "width" | .zIndex => "zIndex"
+  | .borderSpacing => "borderSpacing" | .fontVariantNumeric => "fontVariantNumeric" | .tableLayout => "tableLayout"
 
 /-- Common attributes have typed event payloads; control-only props are kept on the control's props.
 `onKeyDown` returns a `KeyOutcome`; handlers returning `Action Unit` coerce to `.continue`. -/

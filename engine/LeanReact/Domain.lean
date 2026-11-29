@@ -1,5 +1,6 @@
 import LeanReact.Domain.App
 import LeanReact.Domain.Render
+import LeanReact.Domain.ViewTable
 import LeanReact.Domain.Program
 import Lean.Elab.Term
 
@@ -114,5 +115,6 @@ end LeanReact.Domain
 
 namespace LeanReact
 -- The endpoint surface under `open LeanReact`.
-export LeanReact.Domain (App PageRoute Feedback notice navigate Render RenderConfig render renderWith)
+export LeanReact.Domain (App PageRoute Feedback notice navigate Render RenderConfig render renderWith
+  viewTable facetTabs facetSelect)
 end LeanReact

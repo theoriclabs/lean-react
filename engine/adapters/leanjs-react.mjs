@@ -167,6 +167,21 @@ export function node(tag, attributes, children) {
       case 'LeanReact.Attribute.style': props.style = Object.fromEntries(name.map(entry => [entry.fields[0], entry.fields[1]])); break;
       // LR-06 router link clicks.
       case 'LeanReact.Attribute.navigate': props.onClick = runtime.onNavigate(name); break;
+      case 'LeanReact.Attribute.activateRow': {
+        const activate = runtime.onPress(name);
+        props.tabIndex = 0;
+        props.onClick = event => {
+          const control = event.target.closest?.('a[href], button, input, select, textarea, summary, [contenteditable], [role="button"], [role="link"], [tabindex]');
+          if (!event.defaultPrevented && (!control || control === event.currentTarget)) activate(event);
+        };
+        props.onKeyDown = event => {
+          if (event.defaultPrevented || event.target !== event.currentTarget ||
+              (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          if (!event.repeat) activate(event);
+        };
+        break;
+      }
       default: throw new TypeError(`Unknown LeanReact attribute: ${attribute.tag}`);
     }
   }

@@ -146,6 +146,23 @@ def textOps (s : String) (n k : Nat) : String :=
     Nat.formatRatio (n * 1000 + k) (k + 1) (n % 4), Nat.formatPercent n (k + 1) (k % 3),
     showList (((chars.map Char.toNat).insertSorted (· ≤ ·) 50).map toString)]
 
+-- Exact signed formatting, including rounding and values beyond JavaScript's safe integer range.
+#guard Int.formatRatio (-1) 8 2 == "-0.13"
+#guard Int.formatRatio 1 (-8) 2 == "-0.13"
+#guard Int.formatRatio (-1) (-8) 2 == "0.13"
+#guard Int.formatRatio (-1) 1000 2 == "0.00"
+#guard Int.formatRatio 1999 1000 2 == "2.00"
+#guard Int.formatRatio 1 0 2 == "—"
+#guard Int.formatSignedPercent (-43) 1000 1 == "-4.3%"
+#guard Int.formatSignedPercent 18 1000 1 == "+1.8%"
+#guard Int.formatSignedPercent (-1) 100000 1 == "0.0%"
+#guard Int.formatSignedPercent 1 0 1 == "—"
+#guard Int.formatFixed 2650 3 " μs" == "2.650 μs"
+#guard Int.formatFixed (-3) 4 == "-0.0003"
+#guard Int.formatFixed 18 1 "%" true == "+1.8%"
+#guard Int.formatFixed 0 2 "%" true == "0.00%"
+#guard Int.formatFixed (-9223372036854775808) 3 == "-9223372036854775.808"
+
 /-- Words and lines of a long text, without stack growth. -/
 def textLarge (s : String) : Nat :=
   s.splitWords.length + s.splitLines.length * 3 + s.toUpper.length + (s.replaceAll "a" "bb").length

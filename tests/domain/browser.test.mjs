@@ -465,3 +465,115 @@ test('render derives tables, description lists, references, times, enums and opt
     assert.deepEqual([...record.container.children].slice(1).map(e => e.textContent), ['—', '12']);
   } finally {await record.close();}
 });
+
+test('wire tables render exact decimal numbers and retain keyed rows through changes and duplicates', async () => {
+  const render = program['DomainBrowser.timingsWire'];
+  const view = await mounted(() => render(ctor('Bool.false')));
+  const rows = () => [...view.container.querySelectorAll('tbody tr')];
+  const cells = () => rows().map(row => [...row.cells].map(cell => cell.textContent));
+  try {
+    const [a, b, c1, c2] = rows();
+    assert.deepEqual(cells(), [['a', '2.65'], ['b', '-0.004'], ['c', '2.65'], ['c', '2.65']]);
+    await view.render(() => render(ctor('Bool.true')));
+    assert.deepEqual(cells(), [['b', '0.00'], ['c', '2.65'], ['a', '-0.0003'], ['c', '2.65']]);
+    [b, c1, a, c2].forEach((row, index) => assert.equal(rows()[index], row));
+  } finally { await view.close(); }
+});
+
+test('typed table sorts by its enum, preserves rows, and gives facets and row actions accessible controls', async () => {
+  const view = await mounted(() => mountElement(program['DomainBrowser.timingsTable']));
+  const rows = () => [...view.container.querySelectorAll('tbody tr')];
+  const press = button => React.act(() => button.click());
+  const enter = async element => {
+    const event = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await React.act(() => element.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  try {
+    const table = view.container.querySelector('table');
+    const [kernel, time] = table.querySelectorAll('th');
+    const [two, three, one] = rows();
+    assert.equal(table.getAttribute('aria-label'), 'Timings');
+    assert.equal(time.getAttribute('aria-sort'), 'ascending');
+    assert.equal(kernel.getAttribute('aria-sort'), 'none');
+    assert.equal(time.getAttribute('scope'), 'col');
+    assert.equal(two.cells[1].textContent, '2.650 μs');
+    assert.equal(two.cells[1].style.textAlign, 'right');
+    assert.equal(two.cells[1].style.fontVariantNumeric, 'tabular-nums');
+    await press(time.querySelector('button'));
+    assert.equal(time.getAttribute('aria-sort'), 'descending');
+    assert.equal(table.getAttribute('aria-busy'), 'true');
+    [one, two, three].forEach((row, index) => assert.equal(rows()[index], row));
+    await press(kernel.querySelector('button'));
+    assert.equal(kernel.getAttribute('aria-sort'), 'ascending');
+    assert.equal(time.getAttribute('aria-sort'), 'none');
+    assert.equal(table.getAttribute('aria-busy'), 'false');
+
+    const selection = view.container.querySelector('p');
+    const nested = two.querySelector('button');
+    await press(nested);
+    assert.equal(await enter(nested), false);
+    assert.equal(selection.textContent, '');
+    assert.equal(two.tabIndex, 0);
+    assert.equal(await enter(two), true);
+    assert.equal(selection.textContent, 'Picked kernel 2');
+    await press(one.cells[1]);
+    assert.equal(selection.textContent, 'Picked kernel 1');
+
+    const [h200, b200] = view.container.querySelector('[role=group][aria-label=Hardware]').querySelectorAll('button');
+    const select = view.container.querySelector('select[aria-label="Choose hardware"]');
+    assert.equal(h200.getAttribute('aria-pressed'), 'true');
+    await press(b200);
+    assert.equal(select.value, 'b200');
+    assert.equal(b200.getAttribute('aria-pressed'), 'true');
+    assert.equal(rows()[0].cells[0].colSpan, 2);
+    assert.equal(rows()[0].textContent, 'No timings');
+    await React.act(() => {
+      select.value = 'h200';
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.equal(h200.getAttribute('aria-pressed'), 'true');
+    assert.equal(rows().length, 3);
+  } finally { await view.close(); }
+});
+
+test('the typed table renders grouped KeyedTable entries', async () => {
+  const view = await mounted(() => program['DomainBrowser.groupedTable']);
+  try {
+    assert.deepEqual([...view.container.querySelectorAll('td')].map(td => td.textContent), ['2.650 μs', '2.650 μs']);
+    assert.equal(view.container.querySelector('th').getAttribute('aria-sort'), 'none');
+    assert.equal(view.container.querySelector('button'), null);
+  } finally { await view.close(); }
+});
+
+test('virtual table keeps native markup and stable rows while scrolling 10,000 typed entries', async () => {
+  const render = count => program['DomainBrowser.traceTable'](count);
+  const view = await mounted(() => render(10000n));
+  const row = index => view.container.querySelector(`tr[aria-rowindex="${index + 2}"]`);
+  try {
+    const viewport = view.container.querySelector('[data-virtual=list]');
+    const table = viewport.querySelector('table');
+    const data = () => [...table.querySelectorAll('tbody > tr[aria-rowindex]')];
+    assert.equal(table.getAttribute('aria-rowcount'), '10001');
+    assert.equal(table.querySelector('thead tr').getAttribute('aria-rowindex'), '1');
+    assert.equal(data().length, 8);
+    assert.equal(row(0).textContent, '0');
+    assert.equal(table.querySelector('[aria-hidden=true] td').style.height, '199840px');
+
+    const scroll = top => React.act(() => {
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new window.Event('scroll'));
+    });
+    await scroll(5000 * 20 + 5);
+    assert.equal(data().length, 10);
+    assert.equal(row(0), null);
+    const visible = row(5000);
+    assert.equal(visible.textContent, '5000');
+    assert.equal(table.querySelector('tbody > tr[aria-hidden=true] td').style.height, '99960px');
+    await scroll(5001 * 20 + 5);
+    assert.equal(row(5000), visible);
+    await view.render(() => render(10001n));
+    assert.equal(row(5000), visible);
+    assert.equal(table.getAttribute('aria-rowcount'), '10002');
+  } finally { await view.close(); }
+});
