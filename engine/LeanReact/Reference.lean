@@ -52,6 +52,111 @@ partial def RenderedTree.textContent : LeanReact.RenderedTree → String
   | .node _ _ children | .fragment children => String.join (children.toList.map textContent)
   | .keyed _ child | .child _ _ child => textContent child
 
+def escapeHtml (value : String) : String :=
+  value.replace "&" "&amp;" |>.replace "<" "&lt;" |>.replace ">" "&gt;" |>.replace "\"" "&quot;" |>.replace "'" "&#x27;"
+
+private def htmlName (name : String) : Bool :=
+  !name.isEmpty && name.toList.all (fun c => c.isAlphanum || c == '-' || c == '_' || c == ':')
+
+private def kebabCase (name : String) : String :=
+  String.join (name.toList.map fun c =>
+    if c.isUpper then "-" ++ String.singleton c.toLower else String.singleton c)
+
+private def cssName (name : String) : String :=
+  if name.startsWith "--" then name
+  else (if name.startsWith "ms" then "-" else "") ++ kebabCase name
+
+private def htmlAttrName (name : String) : String :=
+  match name with
+  | "className" => "class"
+  | "htmlFor" => "for"
+  | "strokeWidth" | "strokeLinecap" | "strokeLinejoin" | "strokeDasharray" | "strokeOpacity"
+  | "fillOpacity" | "fillRule" | "markerStart" | "markerMid" | "markerEnd" | "textAnchor"
+  | "dominantBaseline" => kebabCase name
+  | "xlinkHref" => "xlink:href"
+  | "viewBox" | "preserveAspectRatio" | "markerWidth" | "markerHeight" | "markerUnits"
+  | "refX" | "refY" | "gradientUnits" | "gradientTransform" => name
+  | _ => name.toLower
+
+private def htmlAttrs (attributes : Array Attribute) : List (String × Option String) :=
+  attributes.toList.foldl (fun attrs attr =>
+    let put := fun name value => attrs.filter (·.1 != name) ++ [(name, value)]
+    match attr with
+    | .string name value =>
+      let name := htmlAttrName name
+      if !htmlName name || name.startsWith "on" ||
+          ["dangerouslysetinnerhtml", "srcdoc", "key", "ref", "suppresshydrationwarning"].contains name then attrs
+      else
+        let uri := String.ofList (value.toList.filter (fun c => c != '\t' && c != '\n' && c != '\r'))
+        let unsafeUrl := ["href", "src", "action", "formaction", "xlink:href"].contains name &&
+          (uri.trimAscii.toString.toLower.startsWith "javascript:")
+        put name (if unsafeUrl then none else some value)
+    | .bool name value =>
+      let name := htmlAttrName name
+      if name.startsWith "aria-" || name.startsWith "data-" ||
+          ["contenteditable", "draggable", "spellcheck", "focusable"].contains name then
+        if htmlName name then put name (some (toString value)) else attrs
+      else if ["allowfullscreen", "autofocus", "autoplay", "checked", "controls", "default", "defer",
+          "disabled", "download", "hidden", "loop", "multiple", "muted", "nomodule", "open",
+          "playsinline", "readonly", "required", "reversed", "selected"].contains name then
+        put name (if value then some "" else none)
+      else attrs
+    | .style entries =>
+      let style := ";".intercalate (entries.toList.filterMap fun (name, value) =>
+        let name := cssName name
+        if value.isEmpty || !htmlName name then none else some (name ++ ":" ++ value.trimAscii.toString))
+      put "style" (if style.isEmpty then none else some style)
+    | .activateRow _ => put "tabindex" (some "0")
+    | _ => attrs) []
+
+private def serializeAttrs (attrs : List (String × Option String)) : String :=
+  String.join (attrs.filterMap fun (name, value) =>
+    value.map (fun value => " " ++ name ++ "=\"" ++ escapeHtml value ++ "\""))
+
+private partial def htmlTree (tree : LeanReact.RenderedTree) (previousText : Bool)
+    (selection : Option String) : String × Bool :=
+  match tree with
+  | .text value =>
+    if value.isEmpty then ("", previousText)
+    else ((if previousText then "<!-- -->" else "") ++ escapeHtml value, true)
+  | .keyed _ child | .child _ _ child => htmlTree child previousText selection
+  | .fragment children => renderChildren children previousText selection
+  | .node tag attributes children =>
+    let lower := tag.toLower
+    if !htmlName tag || ["script", "style", "iframe", "plaintext", "xmp", "noscript"].contains lower then
+      ("", previousText)
+    else
+      let attrs := htmlAttrs attributes
+      let value := (attrs.lookup "value").join.or ((attrs.lookup "defaultvalue").join)
+      let attrs := attrs.filter (·.1 != "defaultvalue")
+      let void := ["area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "param", "source", "track", "wbr"].contains lower
+      let attrs := if lower == "textarea" || lower == "select" then attrs.filter (·.1 != "value")
+        else if lower == "input" then attrs.filter (·.1 != "value") ++ [("value", value)]
+        else if lower == "option" && selection.isSome then
+          let optionValue := value.getD (String.join (children.toList.map RenderedTree.textContent))
+          attrs.filter (·.1 != "selected") ++ [("selected", if selection == some optionValue then some "" else none)]
+        else attrs
+      let start := "<" ++ tag ++ serializeAttrs attrs ++ ">"
+      if void then (start, false)
+      else
+        let body := if lower == "textarea" then
+            escapeHtml (value.getD (String.join (children.toList.map RenderedTree.textContent)))
+          else (renderChildren children false (if lower == "select" then value else selection)).1
+        let padding := if ["pre", "listing", "textarea"].contains lower && body.startsWith "\n" then "\n" else ""
+        (start ++ padding ++ body ++ "</" ++ tag ++ ">", false)
+where
+  renderChildren (children : Array LeanReact.RenderedTree) (previousText : Bool) (selection : Option String) :
+      String × Bool :=
+    children.foldl (fun (html, previousText) child =>
+      let (next, text) := htmlTree child previousText selection
+      (html ++ next, text)) ("", previousText)
+
+/-- Serialize a reference render for HTML. Child and keyed wrappers are transparent, including
+    foreign components' native stand-ins. Compatible browser trees can hydrate the markup. -/
+def RenderedTree.toHtml (tree : LeanReact.RenderedTree) : String :=
+  (htmlTree tree false none).1
+
 /-- Depth-first search for the first node accepted by `accept`, returning its recorded attributes. -/
 partial def RenderedTree.findNode? (tree : LeanReact.RenderedTree) (accept : String → Array Attribute → Bool) :
     Option (Array Attribute) :=
