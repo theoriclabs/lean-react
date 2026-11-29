@@ -1,5 +1,6 @@
 import LeanReact.Core
 import LeanReact.Program.Effects
+import LeanReact.Resources
 import LeanJS.StackSafe
 
 /-! # Commands and subscriptions as data -/
@@ -13,11 +14,15 @@ inductive Cmd (Msg : Type) where
   | batch (commands : List (Cmd Msg))
   /-- Host work whose result, if any, is the next message (see `Cmd.perform`). -/
   | task (work : Action (Option Msg))
+  /-- Host work that can emit messages before returning its result. The host retires its request on unmount. -/
+  | stream (key : Key) (work : Internal.ManagedRequest → (Msg → Action Unit) → Action (Option Msg))
 
 @[leanjs_stack_safe] def Cmd.map (f : α → β) : Cmd α → Cmd β
   | .none => .none
   | .batch commands => .batch (commands.map (Cmd.map f))
   | .task work => .task (work.map (Option.map f))
+  | .stream key work => .stream key fun request emit =>
+    (work request (emit ∘ f)).map (Option.map f)
 
 /-- Run an `Action` (a service call, a host capability) and send its result as a message:
 the bridge from `update` to existing `Action`-based services. A host exception arrives as

@@ -72,15 +72,27 @@ structure HostProps (Props Model Msg : Type) where
   propsKey : Option String
 
 mutual
-@[leanjs_stack_safe] private def run (dispatch : Msg → Action Unit) : Cmd Msg → Action Unit
+@[leanjs_stack_safe] private def run (scope : Internal.RequestScope) (dispatch : Msg → Action Unit) :
+    Cmd Msg → Action Unit
   | .none => pure ()
-  | .batch commands => runAll dispatch commands
+  | .batch commands => runAll scope dispatch commands
   | .task work => do if let some msg ← work then dispatch msg
+  | .stream key work => do
+    -- React can replay mount effects before the first event turn. Wait until that replay
+    -- finishes before taking ownership of the initial stream.
+    Effects.sleep 0
+    if let some active ← scope.start key then
+      Action.catchError (do
+        let result ← work active fun msg => do
+          unless ← active.request.cancelled do dispatch msg
+        if ← active.finish then send dispatch result) fun _ =>
+          active.cancel
 
-/-- Start each command in order without waiting for it (a timer must not hold up the next). -/
-@[leanjs_stack_safe] private def runAll (dispatch : Msg → Action Unit) : List (Cmd Msg) → Action Unit
+/-- Schedule each command in order without waiting for it (a timer must not hold up the next). -/
+@[leanjs_stack_safe] private def runAll (scope : Internal.RequestScope) (dispatch : Msg → Action Unit) :
+    List (Cmd Msg) → Action Unit
   | [] => pure ()
-  | cmd :: rest => do Effects.spawn (run dispatch cmd); runAll dispatch rest
+  | cmd :: rest => do Effects.spawn (run scope dispatch cmd); runAll scope dispatch rest
 end
 
 /-- Run each stop action (sources are few: bounded by the subscriptions' shape). -/
@@ -117,6 +129,7 @@ def host : LeanReact.Component (HostProps Props Model Msg) :=
     let queued ← useState (0 : Nat) "program.queued"
     let lastKey ← useCell (Option.none : Option String) "program.propsKey"
     let sources ← useCell ([] : List (String × Action Unit)) "program.sources"
+    let scope ← Internal.useRequestScope
     let dispatch : Msg → Action Unit := fun msg => do
       if !(← mounted.read) then return
       let (next, cmd) ← latest.modifyGet fun current =>
@@ -137,7 +150,7 @@ def host : LeanReact.Component (HostProps Props Model Msg) :=
     -- line with the committed model.
     useEffect #[.nat queued.value, .string (hp.propsKey.getD "")] (do
       let pending ← queue.modifyGet fun pending => (pending, #[])
-      runAll dispatch pending.toList
+      runAll scope dispatch pending.toList
       reconcile dispatch sources (hp.component.subscriptions hp.props (← latest.read)).sources
       pure (pure ())) "program.commands"
     -- A changed `propsKey` (not the first one) dispatches `propsChanged`.

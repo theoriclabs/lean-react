@@ -15,6 +15,90 @@ const unit = ctor('PUnit.unit');
 export const erased = null;
 const bool = value => ctor(value ? 'Bool.true' : 'Bool.false');
 const fromBool = value => value?.tag === 'Bool.true';
+
+// Tokenize before converting numbers or building objects. JSON.parse alone rounds numbers
+// and discards duplicate keys, whereas Lean's parser rejects duplicate keys.
+export function parseJson(object, number, source) {
+  const token = /[ \t\r\n]*("(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:])/y;
+  const whitespace = /[ \t\r\n]*/y;
+  let offset = 0;
+  const read = () => {
+    token.lastIndex = offset;
+    const match = token.exec(source);
+    if (!match) throw new SyntaxError('Expected a JSON token');
+    offset = token.lastIndex;
+    return match[1];
+  };
+  const string = literal => {
+    const value = JSON.parse(literal);
+    if (!value.isWellFormed()) throw new SyntaxError('Invalid Unicode string');
+    return value;
+  };
+  const expect = (actual, expected) => {
+    if (actual !== expected) throw new SyntaxError('Expected ' + expected);
+  };
+  function value(literal) {
+    switch (literal) {
+      case 'null': return ctor('Lean.Json.null');
+      case 'true': return ctor('Lean.Json.bool', [bool(true)]);
+      case 'false': return ctor('Lean.Json.bool', [bool(false)]);
+      case '[': {
+        const items = [];
+        let next = read();
+        if (next !== ']') {
+          do {
+            items.push(value(next));
+            next = read();
+            if (next === ']') break;
+            expect(next, ',');
+            next = read();
+          } while (true);
+        }
+        return ctor('Lean.Json.arr', [items]);
+      }
+      case '{': {
+        const fields = new Map();
+        let next = read();
+        if (next !== '}') {
+          do {
+            if (!next.startsWith('"')) throw new SyntaxError('Expected an object key');
+            const key = string(next);
+            if (fields.has(key)) throw new SyntaxError('Duplicate object key ' + JSON.stringify(key));
+            expect(read(), ':');
+            fields.set(key, value(read()));
+            next = read();
+            if (next === '}') break;
+            expect(next, ',');
+            next = read();
+          } while (true);
+        }
+        return object(Array.from(fields, ([key, item]) => ctor('Prod.mk', [key, item])));
+      }
+      case '}': case ']': case ':': case ',':
+        throw new SyntaxError('Expected a JSON value');
+      default: {
+        if (literal.startsWith('"')) return ctor('Lean.Json.str', [string(literal)]);
+        const [coefficient, power = '0'] = literal.toLowerCase().split('e');
+        const [whole, fraction = ''] = coefficient.split('.');
+        const shift = BigInt(power);
+        if (shift > 100000n) throw new SyntaxError('Exponent too large');
+        const mantissa = BigInt(whole + fraction);
+        const exponent = BigInt(fraction.length) - shift;
+        return exponent < 0n ? number(mantissa * 10n ** -exponent, 0n) : number(mantissa, exponent);
+      }
+    }
+  }
+  try {
+    const result = value(read());
+    whitespace.lastIndex = offset;
+    whitespace.exec(source);
+    if (whitespace.lastIndex !== source.length) throw new SyntaxError('Unexpected trailing input');
+    return ctor('Except.ok', [result]);
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+    return ctor('Except.error', ['JSON at offset ' + offset + ': ' + error.message]);
+  }
+}
 const keyText = value => value.fields[0];
 const descriptorComponents = new WeakMap();
 // A component named `stable:…` keeps one React type per name, so re-creating it during a
@@ -162,6 +246,7 @@ export function node(tag, attributes, children) {
       case 'LeanReact.Attribute.pointerDown': props.onPointerDown = runtime.onPointerDown(payload => name(pointerPayload(payload)), fromBool(value)); break;
       case 'LeanReact.Attribute.pointerMove': props.onPointerMove = runtime.onPointerMove(payload => name(pointerPayload(payload))); break;
       case 'LeanReact.Attribute.pointerUp': props.onPointerUp = runtime.onPointerUp(payload => name(pointerPayload(payload))); break;
+      case 'LeanReact.Attribute.pointerCancel': props.onPointerCancel = runtime.onPointerUp(payload => name(pointerPayload(payload))); break;
       case 'LeanReact.Attribute.wheel': props.onWheel = runtime.onWheel(payload => name(wheelPayload(payload))); props.ref = runtime.wheelRef; break;
       case 'LeanReact.Attribute.submit': props.onSubmit = runtime.onSubmit(name); break;
       case 'LeanReact.Attribute.style': props.style = Object.fromEntries(name.map(entry => [entry.fields[0], entry.fields[1]])); break;

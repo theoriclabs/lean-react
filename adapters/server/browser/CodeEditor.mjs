@@ -1,0 +1,89 @@
+// Stage beside App.mjs so both modules use the same runtime and foreign registry.
+import * as React from 'react';
+import { ctor, fromBool, registerForeign, runAction, runtime } from './runtime/leanjs-react.mjs';
+
+const option = value => value.tag === 'Option.some' ? value.fields[0] : undefined;
+const annotationProps = values => values.map(value => {
+  const [line, message, severity, heat] = value.fields;
+  const bps = option(heat);
+  return {line, message, severity, heat: bps === undefined ? undefined : Number(bps > 10000n ? 10000n : bps)};
+});
+const annotationKey = annotations => JSON.stringify(annotations.map(a => [String(a.line), a.message, a.severity, a.heat]));
+
+function CodeEditor({ref, language, initialValue, readOnly, annotations, onChange, onLineClick,
+  onSubmitShortcut, ariaLabel, rows}) {
+  const area = React.useRef(null);
+  const initial = React.useRef(initialValue);
+  const [mode, setMode] = React.useState(language);
+  const [notes, setNotes] = React.useState(annotations);
+  React.useEffect(() => setMode(language), [language]);
+  const notesKey = annotationKey(annotations);
+  React.useEffect(() => setNotes(annotations), [notesKey]);
+
+  React.useImperativeHandle(ref, () => ({
+    getValue: () => area.current.value,
+    setValue(value) {
+      const field = area.current;
+      if (field.value === value) return;
+      field.value = value;
+      if (onChange) return runAction(onChange(field.value));
+    },
+    setLanguage: setMode,
+    setAnnotations: setNotes,
+    revealLine(line) {
+      const field = area.current;
+      const lines = field.value.split('\n');
+      const index = line < 1n ? 0 : line > BigInt(lines.length) ? lines.length - 1 : Number(line) - 1;
+      let start = 0;
+      for (let i = 0; i < index; i++) start += lines[i].length + 1;
+      const lineHeight = parseFloat(field.ownerDocument.defaultView.getComputedStyle(field).lineHeight) || 20;
+      field.setSelectionRange(start, start + lines[index].length);
+      field.scrollTop = Math.max(0, index * lineHeight - field.clientHeight / 2);
+    },
+  }), [onChange]);
+
+  const onInput = onChange && runtime.event(onChange, event => event.currentTarget.value);
+  const clickLine = onLineClick && runtime.event(onLineClick, event => {
+    const field = event.currentTarget;
+    return BigInt(field.value.slice(0, field.selectionStart).split('\n').length);
+  });
+  const submit = onSubmitShortcut && runtime.onPress(onSubmitShortcut);
+  const e = React.createElement;
+  return e('div', null,
+    e('textarea', {
+      ref: area, defaultValue: initial.current, spellCheck: false, readOnly, rows, wrap: 'off',
+      style: {fontFamily: 'monospace'}, 'aria-label': ariaLabel,
+      'data-language': mode, onInput, onClick: clickLine,
+      onKeyDown: submit && (event => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Enter' ||
+            !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) submit(event);
+      }),
+    }),
+    e('ul', {hidden: notes.length === 0, 'aria-label': 'Line annotations'},
+      notes.map(({line, message, severity, heat}, index) => e('li', {key: index},
+        e('button', {
+          type: 'button', 'data-line': String(line), 'data-severity': severity,
+          onClick: onLineClick && runtime.event(onLineClick, () => line),
+        }, `Line ${line}: ${message}`, heat === undefined ? null : e('meter', {max: 10000, value: heat}))))));
+}
+
+export function registerCodeEditor() {
+  registerForeign('leanreact.code_editor', {
+    component: CodeEditor,
+    props: value => {
+      const [language, initialValue, readOnly, annotations, onChange, onLineClick, onSubmitShortcut, ariaLabel, rows] = value.fields;
+      return {language, initialValue, readOnly: fromBool(readOnly), annotations: annotationProps(annotations),
+        onChange: option(onChange), onLineClick: option(onLineClick), onSubmitShortcut: option(onSubmitShortcut), ariaLabel, rows: String(rows)};
+    },
+    ops: invoke => ctor('LeanReact.CodeEditorOps.mk', [
+      invoke('getValue', [], value => value),
+      value => invoke('setValue', [value]),
+      language => invoke('setLanguage', [language]),
+      annotations => invoke('setAnnotations', [annotationProps(annotations)]),
+      line => invoke('revealLine', [line]),
+    ]),
+  });
+}
