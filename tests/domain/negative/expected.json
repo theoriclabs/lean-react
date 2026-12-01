@@ -10,5 +10,8 @@
   "PostEndpointWildcard": "onError requires explicit exhaustive branches",
   "PostRsvpMissingCase": "Missing cases:\nRsvpError.alreadyStarted",
   "PostGuestListMismatch": "page.guests\nhas type\n  GuestList\nbut is expected to have type\n  List Guest",
-  "ProgramRsvpMissingCase": "Missing cases:\n(Msg.answered (Except.error (Contract.CallError.domain RsvpError.alreadyStarted)))"
+  "ProgramRsvpMissingCase": "Missing cases:\n(Msg.answered (Except.error (Contract.CallError.domain RsvpError.alreadyStarted)))",
+  "TabsFieldTypo": "EditableField VerifiedBenchmarks.Params \"hardwre\" Hardware",
+  "FacetFieldTypo": "EditableField KernelCatalog.Params \"orign\"",
+  "ViewOneOnPagedView": "but is expected to have type\n  ViewHandle"
 }

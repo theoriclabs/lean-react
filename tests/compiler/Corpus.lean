@@ -124,8 +124,9 @@ private def showOption (display : α → String) : Option α → String
   | some value => "some " ++ display value
 private def showBool (b : Bool) : String := if b then "t" else "f"
 
-/-- The substituted core Char/String functions, the portable String helpers and the number
-formatting, combined for parity on random inputs. -/
+/-- The substituted core Char/String functions (including `utf8ByteSize` and `contains` with a
+`String` pattern), the portable String helpers and the number formatting, combined for parity on
+random inputs. -/
 def textOps (s : String) (n k : Nat) : String :=
   let chars := s.toList
   let classes := chars.map fun c =>
@@ -144,7 +145,8 @@ def textOps (s : String) (n k : Nat) : String :=
     showList s.splitLines, showList s.splitWords,
     (n * 1000003 + k).formatGrouped, (Int.ofNat k - Int.ofNat n * 1000).formatGrouped " ",
     Nat.formatRatio (n * 1000 + k) (k + 1) (n % 4), Nat.formatPercent n (k + 1) (k % 3),
-    showList (((chars.map Char.toNat).insertSorted (· ≤ ·) 50).map toString)]
+    showList (((chars.map Char.toNat).insertSorted (· ≤ ·) 50).map toString),
+    toString s.utf8ByteSize, showBool (s.contains sep), showBool (s.contains ","), showBool (tail.contains "")]
 
 -- Exact signed formatting, including rounding and values beyond JavaScript's safe integer range.
 #guard Int.formatRatio (-1) 8 2 == "-0.13"
