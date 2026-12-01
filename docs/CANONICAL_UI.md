@@ -2,7 +2,7 @@
 
 [LeanReact](LEANREACT.md) · [Implemented scope](IMPLEMENTED.md) · [Declarative components (experimental)](COMPONENTS.md)
 
-LeanReact has one way to write an app. Use hooks (`component fun … => do`) over `LeanReact.Domain`. This page states that rule, the `useDraft` hook for workbenches, and the frozen contract every leaf widget in `LeanReact.Widgets` follows. It implements LR-1 (THE-290) of the DDD v2 golden spec (§2.3 and §4.3, signed off 2026-11-30).
+LeanReact has one way to write an app. Use hooks (`component fun … => do`) over `LeanReact.Domain`. This page states that rule, the `useDraft` hook for workbenches, the frozen contract every leaf widget in `LeanReact.Widgets` follows, and declarative pages over published views. It implements LR-1 (THE-290) and LR-2 (THE-291) of the DDD v2 golden spec (§2.3 and §4.3, signed off 2026-11-30).
 
 ## The rule
 
@@ -12,11 +12,17 @@ LeanReact has one way to write an app. Use hooks (`component fun … => do`) ove
 | Components | Hooks: `Component.named "stable:…" <| component fun props => do …` | `LeanReact.Program.{Component,Host,Testing,Props}` is **experimental**. `LeanReact.Domain` does not import it (`tests/domain/Canonical.lean` checks this). It stays tested, but new features land on the hook path. |
 | Workbench drafts | `useDraft` | `LeanReact.Forms.useForm` used directly is **internal** |
 | Endpoint forms | `form`, `call`, `load` | — |
+| Pages, routing | `page path body` (or `path ==> body`) in an `App` | `Router.useRouter` is `@[deprecated]`; `routerProvider`/`useRoute` stay for screens outside an `App`, not for app routing. `PageRoute`/`PageRoute.of` are the former names of `Page`/`page`. |
+| View reads | `useView` with `viewSection` / `viewOne` | `useLoad` stays for queries that are not views |
+| Sorting | `sortControl view` in `ViewTableProps.sorting` | `ViewTableProps.sort`/`onSort` are `@[deprecated]` |
+| Filters | `tabs`, `filterBar` with `facet` | `facetTabs`/`facetSelect` stay as primitives |
+| Commands | `useCommand endpoint`: the progress type and codec are the endpoint's | `useCommandWithProgress` is `@[deprecated]` |
+| SSR data | Collect mode (`AppProps.collect`, `LeanReact.Domain.Collect`) | Hand-written preloads (`PagePreloads`, `preloadQuery`, `runPreloads`) move to collect mode in LR-3 |
 | Workbench widgets | `codeEditor`, `manifestEditor`, `metricStrip`, `stallBreakdownChart`, `hotspotTraceTable`, `splitPane` | Frozen contract ([below](#the-frozen-leaf-widget-contract)) |
 | Lower layers | Reached through `LeanReact.Domain` | **Internal:** `Core`, `Cell`, `Style`, `DOM`, `SVG`, `Virtual`, `Handle`, `Resources`, `Forms`, and `Program/{Effects,Cmd,KeyedTable,Elements,Html,Attr}` are dependencies of the canonical path, not authoring surfaces. Components still call their functions (`DOM.div`, `text`, `useState`, `useCell`); app modules import `LeanReact.Domain`, not these modules. |
 | Tooling | `LeanReact.Reference` (the SSR renderer), `LeanReact.Compiler`, `engine/LeanJS/*` | — |
 
-Declarative pages (`page`, `useView`, `viewSection`, `tabs`, `filterBar`, `sortControl`) and the deprecations that go with them (`Router.useRouter` for app routing, `ViewTableProps.sort`/`onSort`, `useCommandWithProgress`, the SSR preload helpers) are LR-2 and LR-3. They are not part of this release step.
+[Declarative pages](#declarative-pages-over-published-views) are LR-2. Serving them with collect-mode SSR on PostgreSQL and the gateway is LR-3.
 
 ### Why hooks
 
@@ -90,6 +96,124 @@ def Workbench : Component (Kernel × (Kernel → Action Unit)) :=
 
 Layout note for Lean 4.36: once a structure instance has fields on its `{` line, a field on a later line must start at or right of the first field's column. Otherwise the parse fails with `expected '}'`. Start long instances on a new line, as above.
 
+## Declarative pages over published views
+
+```lean
+inductive Prefetch where | current | allTabs
+structure Page where
+  path : String
+  prefetch : Prefetch := .current
+  build : List (String × String) → Option Element
+def page [PageBody P] (path : String) (body : P) (prefetch : Prefetch := .current) : Page
+
+structure ViewHandle (P R E : Type) where
+  params : P
+  state : LoadState R E
+  setParams : P → Action Unit      -- replaceState; any change except to cursor resets cursor
+  retry : Action Unit
+def useView [HasRecord P] (endpoint : Endpoint P E R) (search : String := "") : Hook (ViewHandle P R E)
+
+def viewSection [PagedParams P O] (title : String) (view : ViewHandle P (PageResult R) Empty)
+    (controls : Array Element := #[]) (body : Array R → Element) : Element
+def viewOne (view : ViewHandle K (Option R) Empty) (missing : String) (body : R → Element) : Element
+def tabs (view : ViewHandle P R E) (name : String) [EditableField P name F] [BEq F] [Wire F]
+    (options : Array F) : Element
+def sortControl [PagedParams P O] (view : ViewHandle P R E) : SortControl O
+def facet (name : String) [EditableField P name (Option F)] [BEq F] [Domain F] [Wire F] : Facet P
+def filterBar (view : ViewHandle P R E) (facets : Array (Facet P)) : Element
+def facetOptions [Wire F] (values : Array F) (label : F → String := wireTag) : Array (FacetOption F)
+def wireTag [Wire F] (value : F) : String
+def signInLink (label : String) : Element
+def useCommand (endpoint : Endpoint I E O) (opts : CommandOptions := {}) :
+    Hook (CommandHandle I O E endpoint.Progress)
+```
+
+A page body is a hook (`do let v ← useView …; pure …`). `page` wraps it as the component `page:<path>`, so its hook state survives re-renders of the app. A function body takes the page's path parameters in path order, as with `==>`.
+
+<!-- lean-check: canonical-declarative-pages -->
+```lean
+import LeanReact.Domain
+open LeanDb.Model LeanApi.Core LeanReact LeanReact.Domain
+
+namespace DocsShops
+
+inductive Tier where
+  | free | pro | team
+  deriving Domain, BEq
+
+inductive Region where
+  | eu | us
+  deriving Domain, BEq
+
+structure Shop where
+  slug : String
+  title : String
+  tier : Tier
+  region : Region
+  deriving Entity
+index Shop.byTier : (tier, slug)
+index Shop.byTierTitle : (tier, title)
+index Shop.bySlug : slug
+index Shop.byRegion : (region, slug)
+
+view% ShopList from Shop where
+  fields := [slug, title, tier, region]
+  filterBy := [tier : Tier]
+  orderBy := [slug, title]
+  defaultOrder := .asc .slug
+  page := .cursor (defaultLimit := 20, maxLimit := 100, count := true)
+
+view% RegionShops from Shop where
+  fields := [slug, title]
+  filterBy := [region : Option Region]
+  orderBy := [slug]
+  defaultOrder := .asc .slug
+  page := .cursor (defaultLimit := 20, maxLimit := 100)
+
+def api : Api := [
+  publish .public "/views/shops" ShopList,
+  publish .public "/views/regions" RegionShops]
+
+def columns : List (Column ShopList ShopList.OrderField) := [
+  { id := "slug", header := "Shop", sortKey := some .slug, cell := (text ·.slug) },
+  { id := "title", header := "Title", sortKey := some .title, cell := (text ·.title) }]
+
+/-- `/?tier=pro&order=title&dir=desc` and `?near.region=eu` are the views' own parameters. -/
+def shops : Page := page "/" (prefetch := .allTabs) do
+  let list ← useView api.ShopList
+  let near ← useView api.RegionShops (search := "near")
+  pure <| fragment #[
+    viewSection "Shops" list (controls := #[tabs list "tier" #[Tier.free, .pro, .team]]) fun rows =>
+      viewTable { rows, rowKey := (·.slug), columns, sorting := some (sortControl list),
+                  empty := text "No shops." },
+    viewSection "Nearby" near (controls := #[filterBar near #[facet "region"]]) fun rows =>
+      DOM.ul {} (rows.map fun (r : RegionShops) => DOM.li {} #[text r.title])]
+
+def app : App := { api, pages := [shops] }
+
+end DocsShops
+```
+
+**URL binding.**
+- `useView` reads and writes the endpoint's own query parameters, the `X.Params` field names: `?tier=pro&order=title`. `search := "near"` prefixes them: `?near.region=eu`. Path fields come from the endpoint (`api.PlaygroundSeed slug`) or the page route.
+- A parameter missing from the address takes the field's declared default (`order`, `dir`, `limit`, an optional filter's `none`); a required filter with no default (`tier`) takes its type's first value. A parameter that does not parse, appears twice, or that the input's codec rejects (a bad cursor token) is ignored; the others still apply.
+- `setParams` replaces the history entry. Any change other than to `cursor` resets the cursor, so a new tab, filter or sort starts at the first page. A parameter equal to its declared default is left out of the address; a required filter is always written.
+- Two views on one page must not share a URL key. The app shows an alert naming the keys, and an SSR collect pass fails with them. Give one view a `search` prefix.
+- `tabs list "tier" …` and `facet "region"` name `X.Params` fields. `EditableField` gives the field's type, so a misspelled name fails to synthesize the instance (`tests/domain/negative/TabsFieldTypo.lean`, `FacetFieldTypo.lean`).
+- `viewSection` takes `controls` before `body`. A section with no controls names one of them: `viewSection "Runs" runs (controls := #[]) fun rows => …`.
+
+**Sections and failures.** `viewSection` shows loading, then the total count (when the view declares `count := true`), the rows and a pager (`First page`, `Next page`). Rows already shown stay, `aria-busy`, while the next ones load. A failure shows its message and Retry; `versionAhead` (`503 storage.version_ahead`) says to try again shortly, and `unauthenticated` adds a `signInLink`. `viewOne` shows a `.byId`/`.byKey` view's row, or `missing` when there is none (another owner's row reads as none). Hooks may not run conditionally, so a body with its own state is a child component (`element Workbench …`).
+
+**Sign-in.** `signInLink label` links to `App.signInPath` (`/sign-in` by default) with `?next=` the current location.
+
+**Commands.** `useCommand api.F` has the progress type `api.F.Progress`: the `ExternalCap`'s `Progress`, or `Unit`. When the endpoint has a progress codec, a run streams its frames into `.running (some stage) previous`; `cancel` aborts the request. `render stage` shows a stage through the endpoint's own codec, so `(stage.map render).getD empty` needs no instance for the capability's type.
+
+**SSR collect mode.** A server renders the page once with `AppProps.collect` set and commits that render's effects (`LeanReact.Domain.Collect.pass`). `useView` records `(operation, input)`; under `prefetch := .allTabs`, `tabs` also records every option's input with the cursor reset. Loads never fetch in collect mode. `Collect.preload` repeats the pass with the new reads preloaded, at most 3 times, so reads that depend on loaded data are found too.
+
+**Where it is pinned.** `tests/domain/golden/spec/` holds the golden spec's `spec/` modules; `Pages/FrontPage.lean` and `Pages/Playground.lean` compile as written (with `import LeanReact.Domain` added and their record continuations re-indented for Lean 4.36). `tests/domain/Declarative.lean` mounts them over seeded in-memory evidence and checks URL binding, cursor reset, collect mode, sections, failures and sign-in on the reference renderer. `tests/domain/declarative.test.mjs` runs the LeanJS build of the same app in jsdom over the generated client.
+
+**Portability notes.** Browser builds of published views reach three LeanDB/core functions that work on UTF-8 bytes. LeanJS substitutes core `String.utf8ByteSize` and `String.contains` with a `String` pattern, and the adapter implements LeanDB's `SqlParam.validationError` and its legacy `v1.` cursor text decoder (`engine/runtime/INTRINSICS.md`).
+
 ## The frozen leaf-widget contract
 
 Every widget in `LeanReact.Widgets` has four parts:
@@ -134,14 +258,15 @@ A breaking change ships as a new adapter registered as `leanreact.code_editor@2`
 | `examples/generated/smoke.mjs` | 521.3 KB | 610 (488.4 KB) | 32.8 KB | 239,760 B | 59,924 B |
 | `examples/generated/collections.mjs` | 170.1 KB | 265 (151.9 KB) | 18.1 KB | 87,870 B | 23,278 B |
 | `tests/domain/generated/widgets.mjs`: every LR-1 widget, `useDraft` and the Playground-shaped workbench | 403.3 KB | 520 (377.0 KB) | 26.4 KB | 197,741 B (with the editor adapter) | 49,326 B |
+| `tests/domain/generated/declarative.mjs` (LR-2, 2026-12-01): the golden spec's FrontPage and Playground, their `api`, and two test pages | 1,348.0 KB | 1,415 (1,297.8 KB) | 50.1 KB | 605,984 B | 137,993 B |
 
-Across the three examples, 252 declarations are compiled into more than one module, which is 214.7 KB of repeated copies. In the widgets module the largest contributors are `LeanReact` (220.1 KB), the workbench itself (56.1 KB), `Init` (39.4 KB), `Std` (31.5 KB) and `LeanOntology` (22.9 KB, the manifest codec). The largest single declarations are `LeanReact.SplitPane` (20.5 KB), `DOM.StyleProp.name` (16.5 KB) and the workbench component (15.3 KB).
+Across the three examples, 252 declarations are compiled into more than one module, which is 214.7 KB of repeated copies. In the widgets module the largest contributors are `LeanReact` (220.1 KB), the workbench itself (56.1 KB), `Init` (39.4 KB), `Std` (31.5 KB) and `LeanOntology` (22.9 KB, the manifest codec). The largest single declarations are `LeanReact.SplitPane` (20.5 KB), `DOM.StyleProp.name` (16.5 KB) and the workbench component (15.3 KB). In the LR-2 module, `LeanReact` is 501.6 KB, the spec's `api` 142.6 KB (its published operations and codecs) and `LeanOntology` 126.6 KB; the largest declarations are `renderWire` (51.3 KB), `App.component` (30.0 KB) and `parseRfc3339?` (27.6 KB). The adapter grew by 1,698 source bytes for `useExpected` and the two LeanDB bridges.
 
 The hand-written glue that ships beside generated modules (source bytes / gzip -9 bytes):
 
 | File | Source | gzip -9 |
 | --- | ---: | ---: |
-| `engine/adapters/leanjs-react.mjs` | 23,227 | 6,798 |
+| `engine/adapters/leanjs-react.mjs` | 25,006 (23,308 at v0.5.1) | 7,441 (6,795 at v0.5.1) |
 | `engine/runtime/react.mjs` | 17,918 | 5,558 |
 | `engine/runtime/resources.mjs` | 7,950 | 2,668 |
 | `engine/runtime/router.mjs` | 4,517 | 1,688 |
@@ -152,5 +277,5 @@ The hand-written glue that ships beside generated modules (source bytes / gzip -
 
 The code editor adapter grew by 1,753 source bytes, for the `codeEditorContract` lists and the layout check. To reproduce:
 - run `node scripts/size-report.mjs examples/generated/tickets.manifest.json examples/generated/smoke.manifest.json examples/generated/collections.manifest.json` after `npm test`;
-- run `node scripts/size-report.mjs tests/domain/generated/widgets.manifest.json` after `npm run test:domain`;
+- run `node scripts/size-report.mjs tests/domain/generated/widgets.manifest.json` (or `declarative.manifest.json`) after `npm run test:domain`;
 - for the minified sizes, run `esbuild <module> --bundle --minify --format=esm --external:react --external:react-dom` and pipe the output through `gzip -9c | wc -c`.

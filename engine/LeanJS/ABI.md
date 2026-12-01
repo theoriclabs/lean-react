@@ -247,6 +247,8 @@ code; it has no compiler dependency.
 | `String.map` / `String.toUpper`, `String.toLower` | 2 / 1 | `(f, s)` / `(s)` |
 | `String.splitOn` | 2 | `(s, sep)`; leftmost non-overlapping matches, `[s]` for an empty `sep` |
 | `String.toNat?`, `toInt?`, `isNat`, `isInt` | 1 | `(s)`; ASCII digits, `_` only after a digit, optional leading `-` for `Int` |
+| `String.utf8ByteSize` | 1 | `(s)`; UTF-8 length via `TextEncoder`, as a `Nat` |
+| `String.contains` | 7 | `(_, _, _, _, s, pattern, _)`; a `String` pattern is a substring test (other patterns still reach `String.Slice` and are rejected). Its `ForwardSliceSearcher` dictionaries (`instIteratorIdSearchStep`, `instIteratorLoopIdSearchStep`, `instToForwardSearcher_1`, arity 1 each) compile to inert markers, used only by this substitution |
 | `String.hasPrefix`, `hasSuffix` | 2 | `(s, affix)`; `LeanJS.Portable` (core `startsWith`/`endsWith` use `String.Slice`) |
 | `String.replaceAll` | 3 | `(s, pattern, replacement)`; as core `replace` with a `String` pattern |
 | `String.trimWhitespace`, `splitLines`, `splitWords` | 1 | `(s)`; as core `trimAscii`/`lines`/whitespace `split`, returning `String`s |

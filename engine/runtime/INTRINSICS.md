@@ -123,6 +123,14 @@ URL helpers are intrinsics because portable Lean has no string splitting yet; th
 
 `LeanReact.Attribute.navigate` (fields `[action]`) maps to `runtime.onNavigate(action)`: an unmodified primary click on a same-origin anchor without a `target` prevents the browser navigation and runs the action; every other click keeps the default. The intrinsic adapter's attribute union gains `{ kind: "navigate", action }`.
 
+## Declarative views (LR-2)
+
+`LeanReact.Domain.Internal.useExpected (checked : Except String α) (site : String := "") : Hook α` is a hook primitive: **arity 3** (`α`, `checked`, `site`), kind `expect`, site argument 2, registered in `LeanReact.Compiler.options.hooks` and bound to the adapter export `useExpected`. It returns the `Except.ok` value and otherwise fails the render with the error text, natively an `IO.userError`. `useView` uses it only when a view's input does not decode even from its declared defaults, which is a broken contract, never a user input.
+
+Browser builds of published `.cursor` views reach two LeanDB functions that decode UTF-8 bytes, so the adapter implements them from their Lean bodies:
+- `LeanDb.Model.SqlParam.validationError` (arity 1, export `sqlParamValidationError`): `Option.none` for a signed 64-bit integer or text with no NUL, else `Option.some` with LeanDB's message;
+- LeanDB's private `decodeCursorTextV1` (arity 1, export `decodeCursorTextV1`; its private name is `_private.LeanDb.Model.Filter.0.LeanDb.Model.decodeCursorTextV1`): lowercase hex of UTF-8 bytes to `Except String String`, with LeanDB's messages. Current `v2.` cursor tokens never use it.
+
 ## Identity, hooks, and lifecycle integration
 
 The compiler must preserve the distinction between a component definition and a render-function prop. Hoist or memoize stable component definitions and generic family instances; do not reconstruct their React function type on every render. `componentIdentity` cannot just be a declaration name if a factory can produce distinct captured render closures. New component definitions during render are diagnosed by the host runtime. Existing cached definitions and context providers can be reused during render.

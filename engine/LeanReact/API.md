@@ -209,7 +209,13 @@ The **typed result** is the chosen unmount policy: in the browser every operatio
 
 The host side registers `registerForeign(name, { component, props, ops })` once (see [INTRINSICS.md](../runtime/INTRINSICS.md#imperative-handles)). The native reference renders `reference.render props` under a `.child name` boundary and, on `commit`, calls `onReady` with a handle over the caller-supplied `reference.ops` stubs; disposing flips `alive` and runs `onGone`. Stubs run as given, so `.unmounted` is enforced only by the browser runtime. Without stubs the reference never calls `onReady`. The worked example is the canvas sparkline in `examples/lean/Examples/Sparkline.lean` with `examples/adapters/example-sparkline.mjs`.
 
+## Declarative pages (LR-2)
+
+An `App`'s pages are `page path body` (or `path ==> body`). A body that reads published views is a hook: `useView api.X` binds the view's input to the page address by the endpoint's own parameter names, `viewSection`/`viewOne` show it, and `tabs`, `filterBar`/`facet` and `sortControl` change it (any change but the cursor resets the cursor). `useCommand endpoint` streams the endpoint's own progress type. `signInLink` links to the app's sign-in path and back. SSR collect mode (`AppProps.collect`, `LeanReact.Domain.Collect`) records what a page reads so a server can preload it. See [CANONICAL_UI.md](../../docs/CANONICAL_UI.md#declarative-pages-over-published-views).
+
 ## Router
+
+**Deprecated for app routing (v0.6):** an `App` routes its own pages (`page`, `==>`). `useRouter` is `@[deprecated]`; `routerProvider`/`useRoute` remain for screens outside an `App`.
 
 Applications define their own route type and a total codec; the router keeps `pathname + search` in sync with it.
 
