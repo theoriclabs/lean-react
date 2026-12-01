@@ -22,7 +22,7 @@
     "test:domain": "node tests/domain/check.mjs",
     "test:determinism": "node scripts/check-determinism.mjs",
     "size": "node scripts/size-report.mjs examples/generated/tickets.manifest.json examples/generated/smoke.manifest.json examples/generated/collections.manifest.json",
-    "test:browser": "npm run build && playwright test",
+    "test:browser": "npm run build && node scripts/build-declarative.mjs && playwright test",
     "test:cli": "node --test tests/cli/*.test.mjs",
     "example:consumer": "node examples/consumer/main.mjs",
     "benchmark": "node scripts/benchmark.mjs",
