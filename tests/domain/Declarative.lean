@@ -9,8 +9,9 @@
    reference renderer: URL binding (the views' own parameter names, `bank.` prefixes, defaults
    left out), cursor reset on tab/filter/sort changes, overlapping-parameter detection, SSR
    collect mode (with `prefetch := .allTabs` and dependent reads), `viewSection`/`viewOne`,
-   `tabs`, `sortControl`, `filterBar`/`facet`, `signInLink`, the unified `useCommand` and
-   `versionAhead`. `GenerateDeclarative.lean` compiles the same app for `declarative.test.mjs`. -/
+   `tabs`, `sortControl`, `filterBar`/`facet`, `signInLink`, the unified `useCommand`,
+   `versionAhead` and `useDraft` (the `/draft` test page). `GenerateDeclarative.lean` compiles the
+   same app for `declarative.test.mjs` and the Chromium E2E (`tests/browser/declarative.spec.mjs`). -/
 import spec.Pages.FrontPage
 import spec.Pages.Playground
 import LeanReact.Domain
@@ -41,8 +42,32 @@ def firstSeedPage : Page := page "/first-seed" do
     | some row => element SeedTitle row.slug
     | none => text "No rows."
 
+/-- The Playground's `RunDraft` under `useDraft`, with what the Workbench does not show: whether
+the draft is dirty, and Reset. `GB300` is offered so a live rule error (uncalibrated) appears. -/
+def DraftPanel : Component RunDraft :=
+  Component.named "stable:Declarative.DraftPanel" <| component fun seed => do
+    let draft ← useDraft seed RunDraft.problems "e2e.draft"
+    pure <| DOM.section { ariaLabel := some "Draft" } #[
+      facetSelect { label := "Hardware", selected := draft.value.hardware,
+                    options := facetOptions #[Hardware.H200, .B200, .B300, .GB300],
+                    onChange := fun h => draft.modify ({ · with hardware := h }) },
+      facetSelect { label := "Kernel DSL", selected := draft.value.dsl,
+                    options := facetOptions #[KernelDsl.triton, .ptx, .cuda],
+                    onChange := fun d => draft.modify ({ · with dsl := d }) },
+      DOM.p { role := some "status" } #[text (if draft.dirty then "Unsaved edits" else "Matches the seed")],
+      DOM.ul { ariaLabel := some "Problems" } (draft.errors.toArray.map fun e => DOM.li {} #[text (Pages.simErrorText e)]),
+      DOM.button { onPress := some draft.reset } #[text "Reset"]]
+
+/-- A seed from the address (`?hardware=`), changed by pushing history entries. -/
+def draftPage : Page := page "/draft" do
+  let (hardware, setHardware) ← useSearchParam "hardware" Hardware.H200 (mode := .push)
+  pure <| fragment #[
+    DOM.nav { ariaLabel := some "Seed" } (#[Hardware.H200, .B200, .B300].map fun h =>
+      DOM.button { onPress := some (setHardware h) } #[text s!"Seed {wireTag h}"]),
+    element DraftPanel { hardware, dsl := .triton, manifest := "{}", source := "// kernel" }]
+
 def app : App :=
-  { api, pages := [Pages.frontPage] ++ Pages.playgroundPages ++ [overlapPage, firstSeedPage],
+  { api, pages := [Pages.frontPage] ++ Pages.playgroundPages ++ [overlapPage, firstSeedPage, draftPage],
     signInPath := "/auth/sign-in" }
 
 /-! ## Host-side constructors for the compiled tests -/
@@ -405,6 +430,15 @@ def signIn : IO Unit := do
   check "signInLink href" (Reference.attribute? (attrs link) "href" == some "/auth/sign-in?next=%2Fneeds-auth%3Fx%3D1")
   check "signInLink label" (textOf link == "Sign in to simulate")
 
+def drafts : IO Unit := do
+  let host ← Host.create
+  let tree ← render host "/draft?hardware=B200" []
+  check "draft: seeded from the address" (Reference.attribute? (← labelled tree "select" "Hardware") "value" == some "B200")
+  check "draft: clean" (textOf tree |>.contains "Matches the seed")
+  -- A seed button pushes a history entry; it never replaces one.
+  Reference.dispatchPress (← button tree "Seed B300")
+  check "draft: seed pushes" ((← host.replaced.get).back? == some "push /draft?hardware=B300")
+
 def main : IO Unit := do
   let data ← store
   urlBinding data
@@ -413,7 +447,8 @@ def main : IO Unit := do
   sections data
   failures
   signIn
-  IO.println "PASS declarative pages: URL binding, cursor reset, collect mode, sections, failures, sign-in"
+  drafts
+  IO.println "PASS declarative pages: URL binding, cursor reset, collect mode, sections, failures, sign-in, drafts"
 
 #eval main
 

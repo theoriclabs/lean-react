@@ -2,24 +2,23 @@
 // compile the fixtures, check the rejected pages fail with their expected messages, generate the
 // LeanJS module and client, then run the jsdom tests. LR-2: the golden spec (`golden/spec/`, the
 // `tsim-app/spec/` modules as `spec.*`) and its declarative pages (`Declarative.lean`).
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { capture, run } from '../../scripts/process.mjs';
 import { projectRoot } from '../../scripts/build.mjs';
+import { compileDomain, compileGolden, domainTargets, leanEnvironment } from './build.mjs';
 
 const cwd = projectRoot;
 const build = path.join(cwd, 'tests/domain/.build');
 const workbenchOnly = process.argv.includes('--workbench');
-await mkdir(path.join(build, 'tests/domain'), { recursive: true });
-await run('lake', ['build', 'LeanReact', 'LeanReact.Compiler', 'LeanReactDomain', 'LeanContract.Browser', 'LeanContract.Generate',
-  ...(workbenchOnly ? [] : ['TestsCore.PostPart1', 'LeanApi.Core.Memory'])], { cwd });
-const base = (await capture('lake', ['env', 'printenv', 'LEAN_PATH'], { cwd })).output.trim();
-const env = { ...process.env, LEAN_PATH: `${build}${path.delimiter}${base}` };
-const lean = (args, options = {}) => run('lean', args, { cwd, env, ...options });
+await run('lake', ['build', ...domainTargets.filter(target =>
+  !workbenchOnly || !['TestsCore.PostPart1', 'LeanApi.Core.Memory'].includes(target))], { cwd });
+const toolchain = await leanEnvironment(build);
+const { env } = toolchain;
+const lean = (args, options = {}) => run(toolchain.lean, args, { cwd, env, ...options });
 
-for (const module of ['Command', 'Widgets', 'Drafts', 'WidgetContract', 'Canonical', ...(workbenchOnly ? [] : ['SignUpEvolution', 'PostViews', 'Browser'])]) {
-  await lean(['-o', path.join(build, `tests/domain/${module}.olean`), `tests/domain/${module}.lean`]);
-}
+await compileDomain(build, ['Command', 'Widgets', 'Drafts', 'WidgetContract', 'Canonical',
+  ...(workbenchOnly ? [] : ['SignUpEvolution', 'PostViews', 'Browser'])], toolchain);
 
 await lean(['--run', 'tests/domain/GenerateWorkbench.lean']);
 // LR-1: `useDraft` and the frozen leaf-widget contract (SSR markup and adapter layout fixtures).
@@ -28,23 +27,18 @@ await run('node', ['--test', 'tests/domain/workbench.test.mjs', 'tests/domain/wi
 if (workbenchOnly) process.exit(0);
 
 // LR-2: the golden spec's modules compile as `spec.*`; `Declarative.lean` runs its native checks
-// (URL binding, cursor reset, SSR collect mode, sections, sign-in) while it compiles.
-await mkdir(path.join(build, 'spec/Pages'), { recursive: true });
-for (const module of ['Domain', 'Schema', 'Views', 'Api', 'Pages/FrontPage', 'Pages/Playground']) {
-  await lean(['-o', path.join(build, `spec/${module}.olean`), `tests/domain/golden/spec/${module}.lean`], { stdio: ['ignore', 'ignore', 'inherit'] });
-}
-// Its `#leanreact_check` also prints LeanJS's informational recursion notes; show only the verdict.
-const declarative = await capture('lean', ['-o', path.join(build, 'tests/domain/Declarative.olean'), 'tests/domain/Declarative.lean'], { cwd, env });
-const verdict = declarative.output.split('\n').filter(line => /^PASS|error|FAIL/.test(line)).join('\n');
-if (declarative.code !== 0) throw new Error(`tests/domain/Declarative.lean failed:\n${verdict}`);
-console.log(verdict);
+// (URL binding, cursor reset, SSR collect mode, sections, sign-in, drafts) while it compiles.
+console.log(await compileGolden(build, toolchain));
 
 const expected = JSON.parse(await readFile(path.join(cwd, 'tests/domain/negative/expected.json'), 'utf8'));
 const negatives = (await readdir(path.join(cwd, 'tests/domain/negative'))).filter(name => name.endsWith('.lean'));
+// Every pinned message has its fixture: a deleted fixture must not leave its law unchecked.
+const orphaned = Object.keys(expected).filter(name => !negatives.includes(`${name}.lean`));
+if (orphaned.length) throw new Error(`tests/domain/negative/expected.json names missing fixtures: ${orphaned.join(', ')}`);
 for (const file of negatives) {
   const name = file.slice(0, -'.lean'.length);
   if (!(name in expected)) throw new Error(`tests/domain/negative/${file} has no expected message`);
-  const { code, output } = await capture('lean', [`tests/domain/negative/${file}`], { cwd, env });
+  const { code, output } = await capture(toolchain.lean, [`tests/domain/negative/${file}`], { cwd, env });
   if (code === 0) throw new Error(`tests/domain/negative/${file} compiled; expected: ${expected[name]}`);
   if (!output.includes(expected[name])) throw new Error(`tests/domain/negative/${file} failed differently:\n${output}`);
 }

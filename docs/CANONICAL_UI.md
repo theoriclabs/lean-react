@@ -210,7 +210,24 @@ end DocsShops
 
 **SSR collect mode.** A server renders the page once with `AppProps.collect` set and commits that render's effects (`LeanReact.Domain.Collect.pass`). `useView` records `(operation, input)`; under `prefetch := .allTabs`, `tabs` also records every option's input with the cursor reset. Loads never fetch in collect mode. `Collect.preload` repeats the pass with the new reads preloaded, at most 3 times, so reads that depend on loaded data are found too.
 
-**Where it is pinned.** `tests/domain/golden/spec/` holds the golden spec's `spec/` modules; `Pages/FrontPage.lean` and `Pages/Playground.lean` compile as written (with `import LeanReact.Domain` added and their record continuations re-indented for Lean 4.36). `tests/domain/Declarative.lean` mounts them over seeded in-memory evidence and checks URL binding, cursor reset, collect mode, sections, failures and sign-in on the reference renderer. `tests/domain/declarative.test.mjs` runs the LeanJS build of the same app in jsdom over the generated client.
+**Where it is pinned.** `tests/domain/golden/spec/` holds the golden spec's `spec/` modules; `Pages/FrontPage.lean` and `Pages/Playground.lean` compile as written (with `import LeanReact.Domain` added and their record continuations re-indented for Lean 4.36). `tests/domain/Declarative.lean` mounts them over seeded in-memory evidence and checks URL binding, cursor reset, collect mode, sections, failures, sign-in and drafts on the reference renderer. `tests/domain/declarative.test.mjs` runs the LeanJS build of the same app in jsdom over the generated client. `tests/browser/declarative.spec.mjs` runs it in Chromium against a server that answers with real view outputs and streams `SimulateKernel`: tabs, sorting, facets, paging, `useDraft`, progress and cancel, the sign-in and terms gates, and the Playground's widgets (`npm run test:browser`).
+
+**What fails to compile.** Each fixture in `tests/domain/negative/` must fail with the message pinned in `expected.json` (`npm run test:domain`):
+
+| Fixture | The mistake |
+| --- | --- |
+| `ViewSectionOnSingleView.lean` | A `.byId`/`.byKey` view (`Option R`) passed to `viewSection` |
+| `ViewOneOnPagedView.lean` | A paged view passed to `viewOne` |
+| `SortControlOnSingleView.lean` | `sortControl` on a view with no `PagedParams` |
+| `TabsFieldTypo.lean`, `FacetFieldTypo.lean` | A misspelled `X.Params` field name |
+| `TabsWrongOptionType.lean` | `tabs` options of another enum than the field's |
+| `FacetNonOptionalField.lean` | `facet` on a required field; a required filter is a `tabs` control |
+| `CommandWildcardError.lean` | A `useCommand` status match that leaves out a closed `SimError` variant |
+| `ConditionalUseView.lean` | `useView` on one branch of an `if`, rejected by `#leanreact_check` |
+
+Two limits of these checks:
+- A `useCommand` status match is ordinary Lean. A missing variant fails exhaustiveness, but `| _ =>` over the domain error compiles; unlike `form`/`call`/`load`, there is no syntactic anti-wildcard check. Write one branch per variant, as the golden spec's `simErrorText` does.
+- `#leanreact_check` finds a conditional hook in a page body when it checks the body itself (a `Hook Element`) or a `Component`. Checking the `Page` value or `App.component` does not reach page bodies, so name a page's body and check that.
 
 **Portability notes.** Browser builds of published views reach three LeanDB/core functions that work on UTF-8 bytes. LeanJS substitutes core `String.utf8ByteSize` and `String.contains` with a `String` pattern, and the adapter implements LeanDB's `SqlParam.validationError` and its legacy `v1.` cursor text decoder (`engine/runtime/INTRINSICS.md`).
 

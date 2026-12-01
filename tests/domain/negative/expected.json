@@ -13,5 +13,11 @@
   "ProgramRsvpMissingCase": "Missing cases:\n(Msg.answered (Except.error (Contract.CallError.domain RsvpError.alreadyStarted)))",
   "TabsFieldTypo": "EditableField VerifiedBenchmarks.Params \"hardwre\" Hardware",
   "FacetFieldTypo": "EditableField KernelCatalog.Params \"orign\"",
-  "ViewOneOnPagedView": "but is expected to have type\n  ViewHandle"
+  "ViewOneOnPagedView": "but is expected to have type\n  ViewHandle",
+  "ViewSectionOnSingleView": "has type\n  ViewHandle PlaygroundSeed.Key (Option PlaygroundSeed) Empty\nbut is expected to have type",
+  "SortControlOnSingleView": "failed to synthesize instance of type class\n  LeanDb.Model.PagedParams PlaygroundSeed.Key",
+  "TabsWrongOptionType": "failed to synthesize instance of type class\n  LeanDb.Model.EditableField VerifiedBenchmarks.Params \"hardware\" KernelDsl",
+  "FacetNonOptionalField": "failed to synthesize instance of type class\n  LeanDb.Model.EditableField VerifiedBenchmarks.Params \"hardware\" (Option ",
+  "CommandWildcardError": "Missing cases:\nSimError.engineUnavailable",
+  "ConditionalUseView": "LeanJS hook placement: conditional Hook branches have inconsistent sequences: [] versus [{\"kind\":\"context\",\"primitive\":\"LeanReact.useContext\",\"site\":\"domain.view.app\"}"
 }

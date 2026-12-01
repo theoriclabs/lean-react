@@ -18,6 +18,8 @@ await run('node', ['--test', 'tests/integration/*.test.mjs'], { cwd });
 // What the generated example modules carry (LeanJS size report).
 await run('node', ['scripts/size-report.mjs', 'examples/generated/tickets.manifest.json', 'examples/generated/smoke.manifest.json', 'examples/generated/collections.manifest.json', '--top', '8'], { cwd });
 await run('node', ['tests/domain/check.mjs'], { cwd });
+// LeanJS output is byte-identical across Lean processes and thread counts (THE-293).
+await run('node', ['scripts/check-determinism.mjs'], { cwd });
 await run('node', ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd });
 await run('node', ['scripts/check-manifests.mjs'], { cwd });
 await run('node', ['scripts/check-versions.mjs'], { cwd });
