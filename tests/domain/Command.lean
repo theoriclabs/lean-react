@@ -32,7 +32,7 @@ def endpoint : Endpoint Nat RunError Nat :=
       bodyWithResources := fun {_} _ {_} _ value => pure value
       metadata := {
         identity, kind := .command, failures := [], source := "WorkbenchCommand"
-        nodes := [⟨"write", .command, "Runs", none, [], []⟩] }
+        nodes := [{ kind := "write", effect := .command, detail := "Runs" }] }
     }
     method := .post
     path := "/simulate"

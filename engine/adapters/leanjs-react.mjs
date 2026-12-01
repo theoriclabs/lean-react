@@ -170,6 +170,7 @@ export function callFailure(error) {
     case 'unauthenticated': return wrap(ctor('Contract.CallFailure.unauthenticated'));
     case 'forbidden': return wrap(ctor('Contract.CallFailure.forbidden'));
     case 'cancelled': return wrap(ctor('Contract.CallFailure.cancelled'));
+    case 'versionAhead': return wrap(ctor('Contract.CallFailure.versionAhead'));
     case 'incompatible': return wrap(ctor('Contract.CallFailure.incompatible', [operationId(error.detail?.expected), operationId(error.detail?.received)]));
     case 'decode': return wrap(ctor('Contract.CallFailure.decode', [String(error.code)]));
     case 'protocol': return wrap(ctor('Contract.CallFailure.protocol', [String(error.code)]));

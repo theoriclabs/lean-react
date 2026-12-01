@@ -256,7 +256,8 @@ def accountPages {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile] (browser
     | some codecs => frameworkReply codecs (fault (Error := Empty) code status)
     | none => Res.text "internal" 500
   let page : String → Req → IO Res := fun path req => do
-    match ← context.dc.read (Read.runPrepared (do context.fresh) (fun env =>
+    let some dc := context.dc | return failed "storage.unavailable" 500
+    match ← dc.read (Read.runPrepared (do context.fresh) (fun env =>
         Auth.resolve (Scope := Unit) context.cookies env req context.store.live)) with
     | .error .busy => return failed "storage.busy" 503
     | .error .stopped | .ok (.error _) => return failed "storage.unavailable" 500
@@ -268,7 +269,7 @@ def accountPages {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile] (browser
       let actor := actor.map (·.id)
       let actorKey := actor.map (·.key)
       pageResponse browser req shell (actor.map (Wire.codec.encode) |>.getD .null) actorKey context.cookies.csrfName
-        http (runPreloads preloads path context.dc.preload (PageRequest.ofReq req actor actorKey)) .privateNoStore
+        http (runPreloads preloads path dc.preload (PageRequest.ofReq req actor actorKey)) .privateNoStore
   (browser.pages.map fun path => ({ path, handler := page path } : LeanApi.Native.PageRoute)) ++ assets bundle shell
 
 /-- The page routes of an app with no accounts. -/
@@ -391,7 +392,7 @@ def PublicPagesApp.main {s} [IsSchema s] (app : PublicPagesApp s) (args : List S
     (fun config => do
       let bundle ← app.browser.locate
       app.withService bundle config (fun service => LeanApi.serve service { host := config.host, port := config.port }) shell)
-    args config (supportsPostgres := true)
+    args config
 
 /-! ## `app% Name where app := X` -/
 

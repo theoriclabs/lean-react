@@ -164,6 +164,7 @@ def loadFailureMessage (failure : ResourceFailure String) : String :=
   | .error .forbidden => "You do not have access to these tickets."
   | .error .cancelled => "Loading was cancelled."
   | .error (.incompatible expected _) => s!"The ticket service speaks version {expected.version}; reload to update."
+  | .error .versionAhead => "The ticket service is updating; reload to try again."
   | .error (.transport _) => "Could not reach the ticket service. Try reloading."
   | .error (.decode code) | .error (.protocol code) => s!"The ticket service answered unexpectedly ({code})."
 
