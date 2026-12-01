@@ -1,13 +1,21 @@
 import LeanReactServer
 
+/-! # Pages beside a proved `DbContractApp` (Internal)
+
+**Internal: a dependency of the canonical path, not an authoring surface.** New apps declare
+`app% Name where app := X` (`LeanReactServer`), whose pages get their data from SSR collect
+mode. `DbPagesApp` keeps a proved SQLite `DbContractApp` (LeanAPI's `DbApi` bridge) serving
+browser pages; its pages read with hand-written `preloads` (`LeanReactServer.Preloads`). -/
+
 namespace LeanReactServer
 open LeanApi LeanApi.Native LeanDb
 
-/-- Mount browser pages beside a checked SQLite `DbContractApp`. LeanAPI owns the
+/-- Internal. Mount browser pages beside a checked SQLite `DbContractApp`. LeanAPI owns the
     existing proved routes, negotiation, revision policy, and invalidation authorization. -/
 structure DbPagesApp (s : Type) [IsSchema s] where
   native : DbContractApp s
   browser : Browser
+  /-- Internal: hand-written preloads (this host has no SSR collect mode). -/
   preloads : PagePreloads (DbPreload s) Unit := []
   http : DbConns → HttpOptions := fun _ => {}
   migrations : List SchemaMigration := []

@@ -2,7 +2,10 @@ import LeanReact.Domain
 import LeanReact.Compiler
 import LeanReact.Reference
 import LeanContract.Browser
+import LeanApi.Native
 import LeanApi.Http.DbContract
+import LeanReactServer.Collect
+import LeanReactServer.Preloads
 
 /-! # Full-stack serving: an `App`'s api and its pages
 
@@ -15,6 +18,13 @@ app% shop where
   migrations := [addShelf := Book.addField shelf (fill := .general)]
 
 def main (args : List String) : IO UInt32 := shop.main args
+
+-- Users signed in at a gateway (an identity provider at the edge): no password table.
+app% site where
+  authentication := gateway Viewer
+  app := app
+
+def main (args : List String) : IO UInt32 := site.main args (gateway := { claimHeaders := … })
 ```
 
 `app% Name where app := X` serves a LeanReact `App` natively, on LeanAPI's native app:
@@ -22,15 +32,22 @@ def main (args : List String) : IO UInt32 := shop.main args
 * `X.api` is served as the HTTP routes by LeanAPI's `declareApiApp`, under the name
   `Name.api` (its schema is `Name.api.Database`). Accounts come from the domain: the one
   entity declared with `credential C.profile C.hash` next to the api; with none, the app has
-  no accounts (and its operations take no actor).
-* `X.pages` are served as HTML routes with optional typed preloads and a reference render.
-  The browser mounts `App.component X` with the same initial cache,
-  which routes every page itself. A page that shares a GET endpoint's path is negotiated by
-  LeanAPI (`Accept: text/html` gets the page).
+  no accounts (and its operations take no actor). `authentication := gateway A` serves an api
+  whose actor is the `ExternalPrincipal` `A` instead (`GatewayPagesApp`).
+* `X.pages` are served as HTML routes. Their data comes from **SSR collect mode**
+  (`LeanReactServer.Collect`): the page is rendered to record what it reads (`useView`, and every
+  `tabs` option under `page … (prefetch := .allTabs)`), each read is answered by the api's own
+  published route in process, as the request's actor, and the final reference render and the
+  browser's hydration start from those cache entries. No page needs a table of preloads.
+* The browser mounts `App.component X` with the same initial cache, which routes every page
+  itself. A page that shares a GET endpoint's path is negotiated by LeanAPI
+  (`Accept: text/html` gets the page).
 * At elaboration, `app%` writes the LeanJS module of the browser side,
   `.lake/leanreact-browser/<Name>/domain.mjs`, relative to the build workspace.
 * `Name.main` runs LeanAPI's `runApp`: under `LEANAPP_EMIT_CLIENT` it writes the generated
-  client and `pages.json` next to it; otherwise it gates the database and serves.
+  client and `pages.json` next to it; otherwise it gates the database and serves, on SQLite,
+  or on PostgreSQL when `LEANAPP_POSTGRES_URL` is set (`PostgresConfig` maps `partition%`
+  namespaces to PostgreSQL schemas).
 
 The browser bundle (`app.mjs`) is built from those files, the entry `adapters/server/browser/App.mjs`
 and the LeanReact/LeanContract runtime by a Lake target in the app's own lakefile; `lake exe Name` needs that target, so it builds the bundle as a
@@ -40,6 +57,7 @@ path, `.lake/build/bin/<exe>`), else relative to the working directory. Applicat
 
 namespace LeanReactServer
 open Lean LeanApi LeanApi.Native LeanDb Ontology LeanReact.Domain
+open LeanApi.Core (ExternalPrincipal)
 
 /-- What the browser host passes to the mounted `App` (compiled with LeanJS). Commands reload
 the page's data through the `App` itself, so `refresh` is a no-op here. -/
@@ -65,8 +83,11 @@ structure Browser where
   title : String
   /-- The `App`'s page templates (`/books/:book`), served as HTML routes. -/
   pages : List String
-  /-- The native view of the same app, used only when the shell opts into reference rendering. -/
+  /-- The native view of the same app: SSR collect mode renders it to find a page's reads, and
+  the shell's reference rendering (`Shell.renderHtml`) renders it with them. -/
   view : Option (AppProps → LeanReact.Element) := none
+  /-- The api's GET queries (`readRoutes`), which answer SSR collect reads. Empty: no collect. -/
+  reads : List ReadRoute := []
 
 private def identityJson (identity : Contract.OperationId) : Lean.Json :=
   .mkObj [("namespace", .str identity.namespaceName), ("name", .str identity.name), ("version", .str identity.version)]
@@ -102,9 +123,16 @@ structure Shell where
   head : String := ""
   /-- Enable for views whose initial browser markup agrees with their reference render. -/
   renderHtml : Bool := false
-  /-- Applied to explicitly public pages only. Account pages always use the private policy. -/
+  /-- Applied only to a page every caller may share: a request with no actor (no account
+  session, no gateway identity) whose reads were all answered `public`. Account pages, signed-in
+  gateway requests and pages that embed an `.ownerOnly`/`.authenticated` read are always
+  `private, no-store`. -/
   pageCache : LeanApi.Core.CachePolicy := .privateNoStore
   assetCache : LeanApi.Core.CachePolicy := .privateNoStore
+  /-- SSR collect mode for pages of an `App` (`LeanReactServer.Collect`). -/
+  collect : Bool := true
+  /-- At most this many collect renders per request (each finds reads that depend on the last). -/
+  collectPasses : Nat := 3
 
 /-- The HTML shell every page shares: title, the static page paths as navigation, the
 bootstrap data and the compiled browser entry. -/
@@ -155,36 +183,6 @@ def stylesheetAssets (bundle : System.FilePath) (shell : Shell) : List LeanApi.N
 private def navigation (browser : Browser) : List String :=
   browser.pages.filter fun path => !path.contains ':'
 
-/-- Page preloads see URL inputs and a resolved principal, with the pool supplied by the host. -/
-structure PageRequest (Actor : Type) where
-  location : String
-  params : List (String × String)
-  query : List (String × String)
-  actor : Actor
-  actorKey : Option String := none
-
-def PageRequest.ofReq (req : Req) (actor : Actor) (actorKey : Option String := none) : PageRequest Actor :=
-  ⟨req.target, req.params, req.query, actor, actorKey⟩
-
-abbrev PagePreloads (Data : Type u) (Actor : Type) :=
-  List (String × (Data → PageRequest Actor → IO (List QueryCacheEntry)))
-
-def runPreloads {Data : Type u} (preloads : PagePreloads Data Actor) (path : String) (source : Data)
-    (page : PageRequest Actor) : IO (List QueryCacheEntry) :=
-  match preloads.lookup path with
-  | some preload => preload source page
-  | none => pure []
-
-/-- Run a typed read and seed the same operation and input the browser will use. Failed reads
-    are left for the normal client path, which owns domain and transport failure handling. -/
-def preloadQuery (page : PageRequest Actor) (endpoint : LeanApi.Core.Endpoint I E O) (input : I)
-    (read : IO (Except DbFault (Contract.CallResult O E))) : IO (Option QueryCacheEntry) := do
-  if query : endpoint.kind = .query then
-    let .ok (.ok value) ← read | return none
-    return some (QueryCacheEntry.preload page.actorKey (query ▸ endpoint.operation.contract) input
-      (operationReadEntities endpoint.operation.metadata) value)
-  else return none
-
 private def cacheEntryJson (entry : QueryCacheEntry) : Json :=
   .mkObj [("key", .str entry.key), ("authority", .str entry.authority), ("entities", toJson entry.entities),
     ("value", entry.value)]
@@ -219,92 +217,174 @@ def withRevisionCatchUp (http : HttpOptions) : HttpOptions :=
           | some event => pure (some event)
           | none => live.recv } } }
 
+/-- A page whose views claim one URL key is refused, naming the keys (and logged), rather than
+served with either view's reads dropped. -/
+def overlapReply (req : Req) (keys : List String) : IO Res := do
+  let path := (LeanReact.Route.split req.target).1
+  IO.eprintln (Json.mkObj [("event", .str "leanreact.ssr.collect_overlap"), ("path", .str path),
+    ("keys", toJson keys)]).compress
+  return (Res.text (overlapDiagnostic path keys) 500).setHeader "cache-control" "private, no-store"
+
+/-- One page response. `preload` gives any hand-written entries; with the app's native view and
+the api's routes (`dispatch`), SSR collect mode adds every read the page makes. The cache policy
+is `cachePolicy` only when every collected read was one all callers share. -/
 private def pageResponse (browser : Browser) (req : Req) (shell : Shell) (actor : Json)
     (actorKey : Option String) (csrfCookie : String) (http : HttpOptions)
-    (preload : IO (List QueryCacheEntry)) (cachePolicy : LeanApi.Core.CachePolicy) : IO Res := do
+    (preload : IO (List QueryCacheEntry)) (cachePolicy : LeanApi.Core.CachePolicy)
+    (dispatch : Option (Req → IO Res) := none) : IO Res := do
   let eventEntities := publicEventEntities http
+  -- Sampled before the reads, so the stream's catch-up covers any commit after them.
   let revisions ← readRevisions http.revisions eventEntities
-  let preloaded := (← preload).filter (fun entry => entry.authority == queryAuthorityKey actorKey 0)
+  let given := (← preload).filter (fun entry => entry.authority == queryAuthorityKey actorKey 0)
+  let props := appProps (shellProps 0 (pure 0) (fun _ => pure ()) (fun _ => pure ()) (pure ()))
+    req.target actorKey given
+  let (preloaded, shared) ← match browser.view, dispatch with
+    | some view, some dispatch =>
+      if shell.collect && !browser.reads.isEmpty then
+        match ← collectPreloads view props browser.reads dispatch req shell.collectPasses with
+        | .error keys => return (← overlapReply req keys)
+        | .ok collected => pure (collected.entries, collected.shared)
+      else pure (given, true)
+    | _, _ => pure (given, true)
   let bootstrap := Json.mkObj ([("actor", actor), ("csrfCookie", .str csrfCookie),
     ("preloaded", .arr (preloaded.map cacheEntryJson).toArray)] ++
     (if eventEntities.isEmpty then [] else [("eventsPath", .str "/_lean/events"), ("eventsEntities", toJson eventEntities)]) ++
     (revisions.map (fun values => ("revisions", toJson values))).toList)
   let markup ← if shell.renderHtml then browser.view.mapM fun view => do
-      let props := appProps (shellProps 0 (pure 0) (fun _ => pure ()) (fun _ => pure ()) (pure ()))
-        req.target actorKey preloaded
-      let tree ← LeanReact.Reference.render (view props)
+      let tree ← LeanReact.Reference.render (view { props with preloaded })
         (some (← LeanReact.History.create req.target))
       pure (LeanReact.Reference.RenderedTree.toHtml tree.value)
     else pure none
-  return cacheResponse cachePolicy req (html browser.title (navigation browser) bootstrap shell markup)
+  let policy := if shared then cachePolicy else .privateNoStore
+  return cacheResponse policy req (html browser.title (navigation browser) bootstrap shell markup)
 
 def publicPage (browser : Browser) (req : Req) (shell : Shell) (http : HttpOptions := {})
-    (preload : IO (List QueryCacheEntry) := pure []) : IO Res :=
-  pageResponse browser req shell .null none "" http preload shell.pageCache
+    (preload : IO (List QueryCacheEntry) := pure []) (dispatch : Option (Req → IO Res) := none) : IO Res :=
+  pageResponse browser req shell .null none "" http preload shell.pageCache dispatch
 
 def assets (bundle : System.FilePath) (shell : Shell) : List LeanApi.Native.PageRoute :=
   [asset bundle shell.assetCache] ++ stylesheetAssets bundle shell
 
+private def contractCodecs? : Option Contract.Http.Codecs :=
+  match Contract.Http.codecs with | .ok codecs => some codecs | .error _ => none
+
+/-- A framework failure answered the way the api answers it. -/
+private def failedWith (error : Contract.CallError Empty) : Res :=
+  match contractCodecs? with
+  | some codecs => frameworkReply codecs error
+  | none => Res.text "internal" 500
+
+/-! ## Accounts: the signed-in profile on either backend -/
+
+/-- How a page request's signed-in profile is found on the backend the app is served on (the
+same session check as the api): `none` when anonymous; a reply when the request must be refused
+(an expired or revoked session, an unavailable store). -/
+abbrev SessionLookup (Profile : Type) := Req → IO (Except Res (Option (Ontology.Ref Profile)))
+
+/-- On SQLite, in one read snapshot of `Context.dc`. -/
+def sqliteSession {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile]
+    (context : LeanApi.Native.Context s Profile) : SessionLookup Profile := fun req => do
+  let failed := fun (code : String) (status : Nat) => failedWith (fault (Error := Empty) code status)
+  let some dc := context.dc | return .error (failed "storage.unavailable" 500)
+  match ← dc.read (Read.runPrepared (do context.fresh) (fun env =>
+      Auth.resolve (Scope := Unit) context.cookies env req context.store.live)) with
+  | .error .busy => return .error (failed "storage.busy" 503)
+  | .error .stopped | .ok (.error _) => return .error (failed "storage.unavailable" 500)
+  | .ok (.ok (.error fault)) => return .error (databaseReply fault)
+  | .ok (.ok (.ok (.error error))) => return .error (failedWith error)
+  | .ok (.ok (.ok (.ok actor))) => return .ok (actor.map (·.id))
+
+/-- On PostgreSQL, in one read-only snapshot of the serving pool: no SQLite handle is needed. -/
+def postgresSession {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile]
+    (context : LeanApi.Native.Context s Profile) (pool : LeanDb.Postgres.Pool) : SessionLookup Profile :=
+  fun req => do
+    let env ← context.fresh
+    match ← LeanDb.Postgres.runQueryOn (s := s) pool
+        (Auth.resolveIn (Scope := Unit) context.cookies env req context.store.liveProgram) with
+    | .error fault => return .error (databaseReply fault)
+    | .ok (.error fault) => return .error (failedWith (storageFault fault))
+    | .ok (.ok (.error error)) => return .error (failedWith error)
+    | .ok (.ok (.ok actor)) => return .ok (actor.map (·.id))
+
 /-- The page routes of an app with accounts: each page resolves the signed-in profile (the
-same session check as the api) and hydrates it, with the CSRF cookie's name. -/
+same session check as the api, through `session`) and hydrates it, with the CSRF cookie's name.
+With the api's routes (`dispatch`), SSR collect mode preloads every read as that profile.
+Account pages are always private. Hand-written `preloads` (internal) run on SQLite only. -/
 def accountPages {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile] (browser : Browser)
     (bundle : System.FilePath) (context : LeanApi.Native.Context s Profile) (shell : Shell := {})
-    (preloads : PagePreloads (DbPreload s) (Option (Ontology.Ref Profile)) := []) (http : HttpOptions := {}) :
+    (preloads : PagePreloads (DbPreload s) (Option (Ontology.Ref Profile)) := []) (http : HttpOptions := {})
+    (session : SessionLookup Profile := sqliteSession context) (dispatch : Option (Req → IO Res) := none) :
     List LeanApi.Native.PageRoute :=
-  let codecs := match Contract.Http.codecs with | .ok codecs => some codecs | .error _ => none
-  let failed := fun (code : String) (status : Nat) => match codecs with
-    | some codecs => frameworkReply codecs (fault (Error := Empty) code status)
-    | none => Res.text "internal" 500
   let page : String → Req → IO Res := fun path req => do
-    let some dc := context.dc | return failed "storage.unavailable" 500
-    match ← dc.read (Read.runPrepared (do context.fresh) (fun env =>
-        Auth.resolve (Scope := Unit) context.cookies env req context.store.live)) with
-    | .error .busy => return failed "storage.busy" 503
-    | .error .stopped | .ok (.error _) => return failed "storage.unavailable" 500
-    | .ok (.ok (.error fault)) => return databaseReply fault
-    | .ok (.ok (.ok (.error error))) => return match codecs with
-      | some codecs => frameworkReply codecs error
-      | none => Res.text "internal" 500
-    | .ok (.ok (.ok (.ok actor))) =>
-      let actor := actor.map (·.id)
+    match ← session req with
+    | .error reply => return reply
+    | .ok actor =>
       let actorKey := actor.map (·.key)
-      pageResponse browser req shell (actor.map (Wire.codec.encode) |>.getD .null) actorKey context.cookies.csrfName
-        http (runPreloads preloads path dc.preload (PageRequest.ofReq req actor actorKey)) .privateNoStore
+      let preload := match context.dc with
+        | some dc => runPreloads preloads path dc.preload (PageRequest.ofReq req actor actorKey)
+        | none => pure []
+      pageResponse browser req shell (actor.map (Wire.codec.encode) |>.getD .null) actorKey
+        context.cookies.csrfName http preload .privateNoStore dispatch
   (browser.pages.map fun path => ({ path, handler := page path } : LeanApi.Native.PageRoute)) ++ assets bundle shell
 
 /-- The page routes of an app with no accounts. -/
 def publicPages (browser : Browser) (bundle : System.FilePath) (shell : Shell := {}) (http : HttpOptions := {})
-    (preload : String → PageRequest Unit → IO (List QueryCacheEntry) := fun _ _ => pure []) :
-    List LeanApi.Native.PageRoute :=
+    (preload : String → PageRequest Unit → IO (List QueryCacheEntry) := fun _ _ => pure [])
+    (dispatch : Option (Req → IO Res) := none) : List LeanApi.Native.PageRoute :=
   (browser.pages.map fun path =>
-    { path, handler := fun req => publicPage browser req shell http (preload path (PageRequest.ofReq req ())) }) ++
+    { path, handler := fun req => publicPage browser req shell http (preload path (PageRequest.ofReq req ())) dispatch }) ++
     assets bundle shell
 
-/-- The public runner exposes the backend it actually opened. Proved `Read` preloads can
-    use SQLite's `DbPreload`; PostgreSQL uses a portable query interpreted on its own pool. -/
-inductive PublicData (s : Type) [IsSchema s] where
-  | sqlite (reader : DbPreload s)
-  | postgres (pool : LeanDb.Postgres.Pool)
+/-! ## Gateway: the `ExternalPrincipal` of each request -/
 
-/-- Interpret a read-only model program on the same pool as the public API. -/
-def PublicData.runQuery {s A} [IsSchema s] (data : PublicData s)
-    (query : LeanDb.Model.Program (LeanDb.Native.storageResources s) .query Unit A) :
-    IO (Except DbFault (Except LeanDb.Native.StorageFault A)) :=
-  match data with
-  | .sqlite reader => reader.run (LeanDb.Native.Program.toRead query)
-  | .postgres pool => LeanDb.Postgres.runQueryOn pool query
+/-- A gateway actor's key in the page (its cache authority and `AppProps.actor`): a digest of its
+`Subject`, so the page never carries the stored owner value itself. -/
+def gatewayActorKey [ExternalPrincipal A] (actor : A) : String :=
+  Tokens.digest ("leanreact.gateway-actor:" ++ (ExternalPrincipal.subject actor).digest)
+
+/-- The page routes of an app whose users sign in at a gateway: each page builds the request's
+`ExternalPrincipal` exactly as the api does (`gatewayOptionalActor`: anonymous with no gateway
+headers, `401` for an identity that does not verify). With the api's routes (`dispatch`), SSR
+collect mode preloads every read as that actor, so an `.ownerOnly` view shows its owner's row and
+reads as `none` for anyone else, as over HTTP. A signed-in request is always private; an
+anonymous one may use `Shell.pageCache` when every read was public (the reply varies on the
+gateway's user header, so a cache that sees it keys on it). -/
+def gatewayPages (A : Type) [ExternalPrincipal A] (browser : Browser) (bundle : System.FilePath)
+    (gateway : GatewayConfig) (shell : Shell := {}) (http : HttpOptions := {})
+    (dispatch : Option (Req → IO Res) := none) : List LeanApi.Native.PageRoute :=
+  let page : Req → IO Res := fun req => do
+    match gatewayOptionalActor (E := Empty) A gateway req with
+    | .error error => return failedWith error
+    | .ok actor =>
+      let actorKey := actor.map gatewayActorKey
+      let policy := if actor.isSome then .privateNoStore else shell.pageCache
+      let reply ← pageResponse browser req shell (actorKey.map Json.str |>.getD .null) actorKey "" http (pure [])
+        policy dispatch
+      -- The page depends on who the gateway says is signed in: a cache must key on it.
+      return reply.addHeader "vary" gateway.subjectHeader
+  (browser.pages.map fun path => ({ path, handler := page } : LeanApi.Native.PageRoute)) ++ assets bundle shell
+
+/-! ## Full-stack apps -/
 
 /-- A full-stack app with accounts: LeanAPI's native app and the browser side. -/
 structure AccountsApp (s Profile : Type) [IsSchema s] [LeanDb.Model.Entity Profile] : Type 1 where
   native : NativeApp s Profile
   browser : Browser
+  /-- Internal: hand-written preloads (SQLite only), superseded by SSR collect mode. -/
   preloads : PagePreloads (DbPreload s) (Option (Ontology.Ref Profile)) := []
 
 /-- A full-stack app with no accounts. -/
 structure PublicPagesApp (s : Type) [IsSchema s] : Type 1 where
   native : PublicApp s
   browser : Browser
+  /-- Internal: hand-written preloads, superseded by SSR collect mode. -/
   preloads : PagePreloads (PublicData s) Unit := []
+
+/-- A full-stack app whose users sign in at a gateway (`authentication := gateway A`): LeanAPI's
+gateway app over the `ExternalPrincipal` `Actor`, and the browser side. -/
+structure GatewayPagesApp (s : Type) [IsSchema s] (Actor : Type) : Type 1 where
+  native : GatewayApp s Actor
+  browser : Browser
 
 /-- The emit step: the generated client (LeanAPI) and `pages.json`. -/
 def emitBrowser (client : System.FilePath → IO Unit) (browser : Browser)
@@ -312,57 +392,185 @@ def emitBrowser (client : System.FilePath → IO Unit) (browser : Browser)
   client out
   IO.FS.writeFile (out / "pages.json") (browser.assembly authentication).compress
 
+/-! ## Hosts: the api and its pages on SQLite or PostgreSQL
+
+Each host opens one backend, builds the api's routes over it, and gives the pages the same
+routes (`dispatch`, for SSR collect reads), the same HTTP options (entity revisions and the
+invalidation feed, for the bootstrap) and, with accounts, the same session store. With
+`config.postgresUrl` (`LEANAPP_POSTGRES_URL`) the backend is PostgreSQL: every schema is
+verified first, each `partition%` in its own PostgreSQL schema (`PostgresConfig.tables`,
+`App.Database.partitionSchemas`), and the pool drains on shutdown. -/
+
+private def codecsOrThrow : IO Contract.Http.Codecs :=
+  match Contract.Http.codecs with
+  | .ok codecs => pure codecs
+  | .error _ => throw (IO.userError "contract codec assembly failed")
+
+private def withPublication {s} [IsSchema s] (publication : Ontology.Validation (Application s))
+    (k : Application s → IO α) : IO α :=
+  match publication with
+  | .ok publication => k publication
+  | .error errors => throw (IO.userError
+      s!"app publication assembly failed: {errors.toList.map fun error => (error.code, error.params)}")
+
+private def postgresRoutesOrThrow {s} [IsSchema s] (publication : Application s) (pool : LeanDb.Postgres.Pool)
+    (fresh : IO Env) (http : HttpOptions) : IO (List Route) := do
+  unless publication.publications.all (·.postgres.isSome) do
+    throw (IO.userError "an app route has no PostgreSQL interpreter")
+  match publication.routesPostgres pool fresh http with
+  | .ok routes => pure routes
+  | .error errors => throw (IO.userError
+      s!"an app route has no PostgreSQL interpreter: {errors.toList.map fun error => (error.code, error.params)}")
+
+/-- Entity revisions of a SQLite database (LeanDB bumps one on every committed write), for ETag
+validators and the bootstrap's catch-up, as `postgresRevisions` gives PostgreSQL. -/
+def sqliteRevisions (s : Type) [IsSchema s] (dc : DbConns) (cacheNamespace : String) : Http.RevisionSource where
+  cacheNamespace
+  read entities := do
+    let result ← (dc.preload (s := s)).run <| entities.mapM fun name => (name, ·) <$> Read.entityRevision name
+    return result.toOption
+
+/-- The app's HTTP options on SQLite, with `sqliteRevisions` when it supplies no revision source:
+a `.public` view then answers with the same validators on SQLite as on PostgreSQL. -/
+private def sqliteHttp (s : Type) [IsSchema s] (dc : DbConns) (http : HttpOptions) : IO HttpOptions := do
+  if http.revisions.isSome then return withRevisionCatchUp http
+  return withRevisionCatchUp { http with revisions := some (sqliteRevisions s dc (← Tokens.generate)) }
+
+/-- The api's routes answered in process: what SSR collect reads go through. -/
+def dispatcher (api : List Route) (format : BodyFormat) (codecs : Contract.Http.Codecs) : Req → IO Res :=
+  (routerService api format codecs).app
+
+/-- Verify schema `s` on PostgreSQL, open the serving pool (and its invalidation feed when any
+entity is observable) and run `k` with it and the HTTP options its routes and pages share; then
+close gracefully. -/
+private def withPostgresBackend (s : Type) [IsSchema s] (url : String) (postgres : PostgresConfig)
+    (migrations : List LeanDb.SchemaMigration)
+    (invalidations : PostgresServer → LeanDb.Model.InvalidationFeed → Http.InvalidationEvents)
+    (k : PostgresServer → HttpOptions → IO α) : IO α := do
+  PostgresServer.verify s url postgres migrations
+  let observe := !(postgres.publicEntities.isEmpty && postgres.authenticatedEntities.isEmpty)
+  let server ← PostgresServer.open url postgres observe
+  try
+    k server (withRevisionCatchUp
+      { revisions := some server.revisions, invalidations := server.feed.map (invalidations server) })
+  finally
+    unless (← server.close) do
+      IO.eprintln (Json.mkObj [("event", .str "leanapi.postgres.drained"), ("complete", .bool false)]).compress
+
+/-- The session context of an app with accounts (cookies, the dummy hash, the KDF gate), as
+LeanAPI's hosts build it; `dc` only on SQLite. -/
+private def withAccountsContext {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile]
+    (app : NativeApp s Profile) (config : AppConfig) (dc : Option DbConns)
+    (k : Context s Profile → IO α) : IO α := do
+  let cookies ← match Auth.CookieConfig.create
+      (config.origin.getD s!"http://127.0.0.1:{config.port.toNat}") config.development with
+    | .ok cookies => pure cookies
+    | .error _ => throw (IO.userError "invalid app cookie origin")
+  let dummyHash ← hashPassword (← Tokens.generate)
+  let kdf : KDFGate := { active := ← Std.Mutex.new 0, runs := some (← Std.Mutex.new 0) }
+  k { profile := app.profile, store := app.store, dc, cookies, fresh := clock config.clockFile, dummyHash, kdf }
+
+/-- Serve an app with accounts and its pages on SQLite, or on PostgreSQL with `config.postgresUrl`
+(`postgres` maps its partitions), and run `k` with the service. The pages resolve the signed-in
+profile on the same backend as the api. -/
 def AccountsApp.withService {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile]
     (app : AccountsApp s Profile) (bundle : System.FilePath) (config : AppConfig)
-    (k : Service → IO A) (shell : Shell := {}) : IO A :=
-  let native := { app.native with
-    http := fun context => withRevisionCatchUp (app.native.http context)
-    pages := fun context => app.native.pages context ++
-      accountPages app.browser bundle context shell app.preloads (app.native.http context) }
-  native.withService config fun _ service => k service
-
-def PublicPagesApp.withService {s} [IsSchema s] (app : PublicPagesApp s) (bundle : System.FilePath)
-    (config : AppConfig) (k : Service → IO A) (shell : Shell := {}) : IO A := do
-  let .ok codecs := Contract.Http.codecs | throw (IO.userError "contract codec assembly failed")
-  let .ok publication := app.native.build codecs | throw (IO.userError "app publication assembly failed")
-  let fresh := clock config.clockFile
-  let serve := fun (data : PublicData s) (http : HttpOptions) (api : List Route) => do
-    let pages := publicPages app.browser bundle shell http (fun path page => runPreloads app.preloads path data page)
-    k (routerService (withPages api (app.native.pages ++ pages)) publication.bodyFormat codecs)
+    (k : Service → IO A) (shell : Shell := {}) (postgres : PostgresConfig := {}) : IO A := do
+  let codecs ← codecsOrThrow
+  let serve := fun (context : Context s Profile) (publication : Application s) (http : HttpOptions)
+      (api : List Route) (session : SessionLookup Profile) =>
+    let pages := accountPages app.browser bundle context shell app.preloads http session
+      (some (dispatcher api publication.bodyFormat codecs))
+    k (routerService (withPages api (app.native.pages context ++ pages)) publication.bodyFormat codecs)
   if let some url := config.postgresUrl then
-    let .ok pool ← LeanDb.Postgres.Pool.newFromUrl url | throw (IO.userError "could not open the PostgreSQL pool")
-    try
-      unless publication.publications.all (·.postgres.isSome) do
-        throw (IO.userError "an app route has no PostgreSQL interpreter")
-      match ← pool.withConn (LeanDb.Postgres.Gate.apply (LeanDb.Gate.Target.ofSchema s) app.native.migrations) with
-      | .error err => throw (IO.userError err.message)
-      | .ok outcome => if outcome matches .applied .. then IO.println outcome.render
-      let revisions := postgresRevisions pool (← Tokens.generate)
-      let servePostgres := fun (invalidations : Option Http.InvalidationEvents) => do
-        let http := withRevisionCatchUp { revisions := some revisions, invalidations }
-        let .ok api := publication.routesPostgres pool fresh http
-          | throw (IO.userError "an app route has no PostgreSQL interpreter")
-        serve (.postgres pool) http api
-      if app.native.postgresPublicEntities.isEmpty then return ← servePostgres none
-      let .ok feed ← pool.openInvalidationFeed | throw (IO.userError "could not open the PostgreSQL invalidation feed")
-      try servePostgres (some (postgresInvalidations feed app.native.postgresPublicEntities))
-      finally feed.close
-    finally pool.close
+    withAccountsContext app.native config none fun context =>
+    withPublication (app.native.build context codecs) fun publication =>
+    withPostgresBackend s url postgres app.native.migrations
+      (fun server feed => postgresInvalidations feed postgres.publicEntities
+        (postgresSessionEntities context server.pool context.fresh postgres.authenticatedEntities))
+      fun server http => do
+      let api ← postgresRoutesOrThrow publication server.pool context.fresh http
+      serve context publication http api (postgresSession context server.pool)
   else
     let dc ← DbConns.open config.database (IsSchema.specs s) 2
     try
-      let http := withRevisionCatchUp (app.native.http dc)
+      withAccountsContext app.native config (some dc) fun context =>
+      withPublication (app.native.build context codecs) fun publication => do
+      let http ← sqliteHttp s dc (app.native.http context)
+      serve context publication http (publication.routes dc context.fresh executePrepared http)
+        (sqliteSession context)
+    finally dc.close
+
+/-- Serve an app with no accounts and its pages on SQLite, or on PostgreSQL with
+`config.postgresUrl` (`postgres` maps its partitions; the app's `postgresPublicEntities` join
+`postgres.publicEntities`), and run `k` with the service. -/
+def PublicPagesApp.withService {s} [IsSchema s] (app : PublicPagesApp s) (bundle : System.FilePath)
+    (config : AppConfig) (k : Service → IO A) (shell : Shell := {}) (postgres : PostgresConfig := {}) : IO A := do
+  let codecs ← codecsOrThrow
+  withPublication (app.native.build codecs) fun publication => do
+  let fresh := clock config.clockFile
+  let serve := fun (data : PublicData s) (http : HttpOptions) (api : List Route) =>
+    let pages := publicPages app.browser bundle shell http (fun path page => runPreloads app.preloads path data page)
+      (some (dispatcher api publication.bodyFormat codecs))
+    k (routerService (withPages api (app.native.pages ++ pages)) publication.bodyFormat codecs)
+  if let some url := config.postgresUrl then
+    let postgres := { postgres with
+      publicEntities := (postgres.publicEntities ++ app.native.postgresPublicEntities).eraseDups }
+    withPostgresBackend s url postgres app.native.migrations
+      (fun _ feed => postgresInvalidations feed postgres.publicEntities) fun server http => do
+        serve (.postgres server.pool) http (← postgresRoutesOrThrow publication server.pool fresh http)
+  else
+    let dc ← DbConns.open config.database (IsSchema.specs s) 2
+    try
+      let http ← sqliteHttp s dc (app.native.http dc)
       serve (.sqlite dc.preload) http (publication.routes dc fresh executePrepared http)
     finally dc.close
 
+/-- Serve a gateway app and its pages on SQLite, or on PostgreSQL with `config.postgresUrl`
+(`postgres` maps its partitions; signed-in clients observe `postgres.authenticatedEntities`), and
+run `k` with the service. The pages build each request's actor as the api does. -/
+def GatewayPagesApp.withService {s A} [IsSchema s] [ExternalPrincipal A] (app : GatewayPagesApp s A)
+    (bundle : System.FilePath) (config : AppConfig) (gateway : GatewayConfig) (k : Service → IO α)
+    (shell : Shell := {}) (postgres : PostgresConfig := {}) : IO α := do
+  let codecs ← codecsOrThrow
+  withPublication (app.native.build gateway codecs) fun publication => do
+  let fresh := clock config.clockFile
+  let serve := fun (http : HttpOptions) (api : List Route) =>
+    let pages := gatewayPages A app.browser bundle gateway shell http
+      (some (dispatcher api publication.bodyFormat codecs))
+    k (routerService (withPages api (app.native.pages ++ pages)) publication.bodyFormat codecs)
+  if let some url := config.postgresUrl then
+    withPostgresBackend s url postgres app.native.migrations
+      (fun _ feed => postgresInvalidations feed postgres.publicEntities
+        (gatewayEntities gateway postgres.authenticatedEntities)) fun server http => do
+      serve http (← postgresRoutesOrThrow publication server.pool fresh http)
+  else
+    let dc ← DbConns.open config.database (IsSchema.specs s) 2
+    try
+      let http ← sqliteHttp s dc (app.native.http dc)
+      serve http (publication.routes dc fresh executePrepared http)
+    finally dc.close
+
+/-! ## Executables -/
+
+/-- Listen until SIGTERM/SIGINT, then drain: the transport, the request pool, then the SSE
+producers (as LeanAPI's own hosts do). -/
+def serveDrained (service : Service) (config : AppConfig) (drainTimeoutMs : Nat := 10000) : IO Unit := do
+  LeanApi.serve service { host := config.host, port := config.port, drainTimeoutMs }
+  let complete ← LeanApi.Http.sseStreams.drain drainTimeoutMs (stopAdmitting := false)
+  IO.eprintln (Json.mkObj [("event", .str "leanapi.sse.drained"), ("complete", .bool complete)]).compress
+
 /-- The executable: `LEANAPP_EMIT_CLIENT` emits the browser's client files; `migrate --check` /
-`migrate`; otherwise the startup gate, then the api and the pages. -/
+`migrate`; otherwise the startup gate, then the api and the pages, on SQLite or (with
+`LEANAPP_POSTGRES_URL`) PostgreSQL. -/
 def AccountsApp.main {s Profile} [IsSchema s] [LeanDb.Model.Entity Profile]
-    (app : AccountsApp s Profile) (args : List String) (config : AppConfig := {}) (shell : Shell := {}) : IO UInt32 :=
+    (app : AccountsApp s Profile) (args : List String) (config : AppConfig := {}) (shell : Shell := {})
+    (postgres : PostgresConfig := {}) : IO UInt32 := do
+  if let some code ← partitionedMigrate? s config postgres app.native.migrations args then return code
   runApp s app.native.migrations (emitBrowser app.native.emitClient app.browser app.native.authOperations)
     (fun config => do
       let bundle ← app.browser.locate
-      app.withService bundle config (fun service => LeanApi.serve service { host := config.host, port := config.port }) shell)
+      app.withService bundle config (serveDrained · config postgres.drainTimeoutMs) shell postgres)
     args config
 
 /-- Emit from the checked publication so the browser receives the progress codecs
@@ -387,11 +595,28 @@ def PublicPagesApp.emitClient {s} [IsSchema s] (app : PublicPagesApp s) (out : S
   emitBrowser client app.browser [] out
 
 def PublicPagesApp.main {s} [IsSchema s] (app : PublicPagesApp s) (args : List String)
-    (config : AppConfig := {}) (shell : Shell := {}) : IO UInt32 :=
+    (config : AppConfig := {}) (shell : Shell := {}) (postgres : PostgresConfig := {}) : IO UInt32 := do
+  if let some code ← partitionedMigrate? s config postgres app.native.migrations args then return code
   runApp s app.native.migrations app.emitClient
     (fun config => do
       let bundle ← app.browser.locate
-      app.withService bundle config (fun service => LeanApi.serve service { host := config.host, port := config.port }) shell)
+      app.withService bundle config (serveDrained · config postgres.drainTimeoutMs) shell postgres)
+    args config
+
+def GatewayPagesApp.emitClient {s A} [IsSchema s] (app : GatewayPagesApp s A) (out : System.FilePath) : IO Unit :=
+  emitBrowser app.native.emitClient app.browser [] out
+
+/-- A gateway app's executable on either backend. The gateway's secret may come from
+`LEANAPP_GATEWAY_SECRET` (`GatewayConfig.configure`). -/
+def GatewayPagesApp.main {s A} [IsSchema s] [ExternalPrincipal A] (app : GatewayPagesApp s A)
+    (args : List String) (config : AppConfig := {}) (gateway : GatewayConfig := {}) (shell : Shell := {})
+    (postgres : PostgresConfig := {}) : IO UInt32 := do
+  let gateway ← gateway.configure
+  if let some code ← partitionedMigrate? s config postgres app.native.migrations args then return code
+  runApp s app.native.migrations app.emitClient
+    (fun config => do
+      let bundle ← app.browser.locate
+      app.withService bundle config gateway (serveDrained · config postgres.drainTimeoutMs) shell postgres)
     args config
 
 /-! ## `app% Name where app := X` -/
@@ -407,13 +632,19 @@ private def generated (source : String) : CommandElabM Unit := do
 its pages (see the module documentation). -/
 syntax (name := fullStackApp) "app% " ident " where " &"app" ":=" ident (LeanApi.Native.appMigrations)? : command
 
+/-- `app% Name where authentication := gateway A app := X [migrations := […]]`: serve the
+LeanReact `App` `X` to users who sign in at a gateway; `A` is the app's `ExternalPrincipal`. -/
+syntax (name := fullStackGatewayApp) "app% " ident " where " &"authentication" ":=" &"gateway" ident
+  &"app" ":=" ident (LeanApi.Native.appMigrations)? : command
+
 /-- The `api` of a LeanReact `App` declared as `def app : App where api := api; pages := …`. -/
 def appApi (app : Lean.Name) : CommandElabM Lean.Name := do
   let info ← getConstInfo app
   unless info.type.isConstOf ``LeanReact.Domain.App do throwError "{app} is not a LeanReact `App`"
   let some value := info.value? | throwError "{app} has no definition"
   let value := value.consumeMData
-  unless value.isAppOfArity ``LeanReact.Domain.App.mk 2 do
+  -- `App.mk api pages signInPath`: the api is the first field, whatever else the app sets.
+  unless value.isAppOf ``LeanReact.Domain.App.mk && value.getAppNumArgs ≥ 1 do
     throwError "{app} must be a structure instance `\{ api := …, pages := … }`"
   let .const api _ := (value.getArg! 0).consumeMData
     | throwError "{app}: `api` must name a declared `def … : Api`"
@@ -435,25 +666,19 @@ def domainAccounts (domain : Lean.Name) : CommandElabM (Option Accounts) := do
     return some { profile, credential := entry.name }
   | many => throwError "the app's domain declares more than one credential: {many.map (·.name)}"
 
-@[command_elab fullStackApp]
-def elabFullStackApp : CommandElab := fun stx => withRef stx do
-  let appRef := stx[5]
-  let reactApp ← resolveGlobalConstNoOverload (TSyntax.mk (ks := `ident) appRef)
-  let api ← withRef appRef (appApi reactApp)
-  let accounts ← withRef appRef (domainAccounts api.getPrefix)
-  let appName := (← getCurrNamespace) ++ stx[1].getId
-  let root := fun n : Lean.Name => "_root_." ++ n.toString
+private def rootName (n : Lean.Name) : String := "_root_." ++ n.toString
+
+/-- The browser side of the full-stack app `appName` over the LeanReact `App` `reactApp`: declares
+`appName.browserApp` (`App.component X`), writes its LeanJS module into the bundle's directory,
+and returns the `Browser` term naming it. -/
+private def declareBrowser (appName reactApp : Lean.Name) : CommandElabM String := do
   let quote := fun (text : String) => (Lean.Json.str text).compress
-  -- The api, natively (LeanAPI), as `Name.api`.
-  let native := appName ++ `api
-  LeanApi.Native.declareApiApp native api accounts ((stx[6].getOptional?.map (·[3].getSepArgs)).getD #[]) appRef
-  -- The browser side: `App.component X`, compiled by LeanJS into the bundle's directory.
   let component := appName ++ `browserApp
-  generated ("def " ++ root component ++ " (client : Contract.Interpreter LeanReact.Action) " ++
+  generated ("def " ++ rootName component ++ " (client : Contract.Interpreter LeanReact.Action) " ++
     "(requestClient : LeanReact.ResourceRequest → Contract.Interpreter LeanReact.Action) " ++
     "(streamClient : LeanReact.ResourceRequest → (Ontology.WireValue → LeanReact.Action Unit) → " ++
       "Contract.Interpreter LeanReact.Action) : " ++
-    "LeanReact.Component LeanReact.Domain.AppProps := LeanReact.Domain.App.component " ++ root reactApp ++
+    "LeanReact.Component LeanReact.Domain.AppProps := LeanReact.Domain.App.component " ++ rootName reactApp ++
     " client (some requestClient) (some streamClient)")
   let directory := ".lake/leanreact-browser/" ++ appName.toString
   liftCoreM do
@@ -467,17 +692,49 @@ def elabFullStackApp : CommandElab := fun stx => withRef stx do
   let module := match env.getModuleIdxFor? reactApp with
     | some index => env.header.moduleNames[index.toNat]!
     | none => env.mainModule
-  let browser := "{ component := " ++ quote component.toString ++ ", directory := " ++ quote directory ++
+  return "{ component := " ++ quote component.toString ++ ", directory := " ++ quote directory ++
     ", title := " ++ quote module.getRoot.toString ++
-    ", pages := (" ++ root reactApp ++ ").pages.map (·.path), view := some (LeanReact.element " ++
-    "(LeanReact.Domain.App.component " ++ root reactApp ++ " LeanReact.Domain.detachedShell.client)) }"
-  let schema := root (native ++ `Database)
+    ", pages := (" ++ rootName reactApp ++ ").pages.map (·.path), view := some (LeanReact.element " ++
+    "(LeanReact.Domain.App.component " ++ rootName reactApp ++ " LeanReact.Domain.detachedShell.client))" ++
+    ", reads := LeanReactServer.readRoutes " ++ rootName reactApp ++ " }"
+
+@[command_elab fullStackApp]
+def elabFullStackApp : CommandElab := fun stx => withRef stx do
+  let appRef := stx[5]
+  let reactApp ← resolveGlobalConstNoOverload (TSyntax.mk (ks := `ident) appRef)
+  let api ← withRef appRef (appApi reactApp)
+  let accounts ← withRef appRef (domainAccounts api.getPrefix)
+  let appName := (← getCurrNamespace) ++ stx[1].getId
+  -- The api, natively (LeanAPI), as `Name.api`.
+  let native := appName ++ `api
+  LeanApi.Native.declareApiApp native api accounts ((stx[6].getOptional?.map (·[3].getSepArgs)).getD #[]) appRef
+  let browser ← declareBrowser appName reactApp
+  let schema := rootName (native ++ `Database)
   match accounts with
   | some accounts =>
-    generated ("def " ++ root appName ++ " : LeanReactServer.AccountsApp " ++ schema ++ " " ++
-      root accounts.profile ++ " := { native := " ++ root native ++ ", browser := " ++ browser ++ " }")
+    generated ("def " ++ rootName appName ++ " : LeanReactServer.AccountsApp " ++ schema ++ " " ++
+      rootName accounts.profile ++ " := { native := " ++ rootName native ++ ", browser := " ++ browser ++ " }")
   | none =>
-    generated ("def " ++ root appName ++ " : LeanReactServer.PublicPagesApp " ++ schema ++
-      " := { native := " ++ root native ++ ", browser := " ++ browser ++ " }")
+    generated ("def " ++ rootName appName ++ " : LeanReactServer.PublicPagesApp " ++ schema ++
+      " := { native := " ++ rootName native ++ ", browser := " ++ browser ++ " }")
+
+@[command_elab fullStackGatewayApp]
+def elabFullStackGatewayApp : CommandElab := fun stx => withRef stx do
+  let principal ← resolveGlobalConstNoOverload (TSyntax.mk (ks := `ident) stx[6])
+  let isPrincipal ← liftTermElabM do
+    return (← synthInstance? (mkApp (mkConst ``LeanApi.Core.ExternalPrincipal) (mkConst principal))).isSome
+  unless isPrincipal do
+    throwErrorAt stx[6] "{principal} is not a gateway principal; declare it with `deriving ExternalPrincipal` \
+      (a `private mk ::` structure with `subject : Subject`)"
+  let appRef := stx[9]
+  let reactApp ← resolveGlobalConstNoOverload (TSyntax.mk (ks := `ident) appRef)
+  let api ← withRef appRef (appApi reactApp)
+  let appName := (← getCurrNamespace) ++ stx[1].getId
+  let native := appName ++ `api
+  LeanApi.Native.declareApiApp native api none ((stx[10].getOptional?.map (·[3].getSepArgs)).getD #[]) appRef
+    (gateway := some principal)
+  let browser ← declareBrowser appName reactApp
+  generated ("def " ++ rootName appName ++ " : LeanReactServer.GatewayPagesApp " ++ rootName (native ++ `Database) ++
+    " " ++ rootName principal ++ " := { native := " ++ rootName native ++ ", browser := " ++ browser ++ " }")
 
 end LeanReactServer

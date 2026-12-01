@@ -5,6 +5,62 @@ Import `LeanReactServer` from a native application to serve its LeanReact
 alongside the typed API routes. LeanAPI still owns authentication, storage,
 migrations, and the HTTP server.
 
+```lean
+app% shop where            -- accounts come from the domain's `credential`, if any
+  app := app
+
+app% site where            -- users who sign in at a gateway (an `ExternalPrincipal`)
+  authentication := gateway Viewer
+  app := app
+```
+
+`app%` declares `Name : AccountsApp …`, `PublicPagesApp …` or `GatewayPagesApp …`.
+`Name.main args` serves on SQLite, or on PostgreSQL when `LEANAPP_POSTGRES_URL`
+is set. Pass `(postgres := { tables := Name.api.Database.partitionSchemas, … })`
+to place each `partition%` in its own PostgreSQL schema; the gateway form also
+takes `(gateway := { claimHeaders := … })`, with its secret from
+`LEANAPP_GATEWAY_SECRET`.
+
+## SSR collect mode
+
+A page's data comes from the page itself. For each HTML request the server
+renders the page once with `AppProps.collect` set: `useView` records each
+`(operation, input)` it reads, and under `page path body (prefetch := .allTabs)`
+`tabs` records every option's input too. The server answers each read through
+the api's own published GET route, in process, with the page request's
+credentials (session cookie, bearer token or gateway headers). It builds the
+same request target the generated browser client sends, and keeps each
+`{"ok": v}` reply as the browser cache entry for that input. Reads that depend
+on loaded data are found by the next render, up to `Shell.collectPasses` (3).
+The final reference render and the browser's hydration start from the same
+entries, so a page needs no hand-written preloads and makes no request on load.
+
+Because each read is the HTTP read, an `.ownerOnly` view shows its owner's row
+and reads as `none` for anyone else, on SQLite and on PostgreSQL. A failed read
+is left to the browser: an anonymous visitor to an owner-only page sees "Sign
+in to see this." after hydration.
+
+Two views claiming one URL key is a page bug. The page answers `500` with a
+diagnostic naming the keys (and logs `leanreact.ssr.collect_overlap`); give one
+view a `search` prefix.
+
+## Caching
+
+Pages and assets start with private caching. `Shell.pageCache` applies only to
+a page every caller may share: a request with no actor whose collected reads
+were all answered `public` (a page is never more cacheable than the reads it
+embeds). Account pages, signed-in gateway requests and pages that ran an
+`.ownerOnly` or `.authenticated` read are always `private, no-store`. Gateway
+pages vary on the gateway's user header. HTML validators hash the rendered
+response, so a conditional request still runs collect mode. On SQLite the hosts
+supply entity revisions (`sqliteRevisions`) when the app does not, so a
+`.public` view answers with the same validators on SQLite as on PostgreSQL.
+
+`Shell.renderHtml` enables reference rendering for pages whose initial browser
+markup matches their native render.
+
+## Browser bundle
+
 The browser entry is `browser/App.mjs`. Stage the browser modules together
 beside `domain.mjs`, `operations.mjs`, `pages.json`, and the runtime. Run the
 application with `LEANAPP_EMIT_CLIENT` set to the staging directory to
@@ -17,19 +73,30 @@ and output paths work on case-insensitive filesystems. The adapter serves
 The adapter is a separate Lake library. The LeanReact UI and LeanJS libraries
 can build and run without importing it.
 
-Set `PublicPagesApp.preloads` per page template. A preload can use
-`PublicData.runQuery` to read from the API's SQLite or PostgreSQL pool, then
-use `preloadQuery` to seed the browser cache for the same typed input.
-`LeanReactServer.DbApiAdapter` provides `DbPagesApp` for a proved
-`DbContractApp` and its SQLite reader pool.
+## Internal: hand-written preloads
 
-`Shell.renderHtml` enables reference rendering for pages whose initial
-browser markup matches their native render. Pages and assets start with
-private caching. Public applications can opt in through `Shell.pageCache`
-and `Shell.assetCache`. HTML validators hash the rendered response, so a
-conditional request still runs its configured preload.
+`PagePreloads`, `PageRequest`, `runPreloads`, `preloadQuery`, `PublicData` and
+the `preloads` fields (`LeanReactServer.Preloads`), and `DbPagesApp`
+(`LeanReactServer.DbApiAdapter`, pages beside a proved SQLite
+`DbContractApp`), are internal: a dependency of the canonical path, not an
+authoring surface. They keep existing `preloads := [...]` tables compiling; a
+hand-written entry wins over a collected one for the same cache key, and on
+PostgreSQL an accounts app's hand-written preloads do not run.
 
-Run `node tests/server/check.mjs` from the LeanReact checkout to verify
-native page responses and the generated browser bundle. Set
-`LEANREACT_TEST_PG_URL` to a disposable PostgreSQL database to include the
-public PostgreSQL runner and its live invalidation feed.
+## Tests
+
+Run `node tests/server/check.mjs` from the LeanReact checkout:
+
+* `Server.lean` and `browser.test.mjs`: proved routes, hand-written preloads,
+  reference HTML, conditional GETs and live invalidation.
+* `CollectServer.lean` and `collect.test.mjs`: a declarative app with no
+  preloads served over loopback HTTP (all tabs, a dependent read, an
+  `.ownerOnly` view through a gateway, an `ExternalCap` command, overlap
+  diagnostics), hydrated in jsdom with no mismatch and no request on load, and
+  an accounts app whose pages resolve the session's profile.
+
+The SQLite checks always run. For PostgreSQL, set `LEANDB_PG_URL` (the checks
+create and drop only their own `lr3_*` schemas) or `LEANREACT_TEST_PG_URL` (a
+disposable database, also used by `Server.lean`). With neither, when Docker is
+running, the script starts a temporary `postgres:16-alpine` container and
+removes it afterwards; `LEANREACT_TEST_DOCKER=0` skips it.
