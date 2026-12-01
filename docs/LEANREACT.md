@@ -8,7 +8,7 @@ Write React components in Lean, a typed functional language. Your components com
 
 The appeal is familiar if you use TypeScript across the stack: your frontend and backend can share types and validation rules. Props, state, hooks, and components you can pass into other components remain the core UI building blocks.
 
-[v0.1 release](https://github.com/theoriclabs/lean-react/releases/tag/v0.1) · [Get started](#run-locally) · [How-to guide](HOW_TO.md) · [Agent skill](../SKILL.md)
+[v0.5.0 release](https://github.com/theoriclabs/lean-react/releases/tag/v0.5.0) · [Get started](#run-locally) · [How-to guide](HOW_TO.md) · [Agent skill](../SKILL.md)
 
 
 ![LeanReact playground with a live counter beside its Lean source](images/showcase.png)
@@ -85,9 +85,9 @@ Use regular CSS files and `className` props. JavaScript and TypeScript can consu
 
 Existing React libraries need an explicit binding between their props and Lean. There’s a working foreign-component example in the [interop guide](HOW_TO.md#existing-react-components-including-shadcn). shadcn and Tailwind aren’t configured out of the box.
 
-## What to expect from v0.1
+## What to expect
 
-This is an experimental release for trying Lean-authored frontends. The examples demonstrate working components, forms, asynchronous data loading, and shared domain rules. APIs can change. Only a subset of Lean compiles to JavaScript today; a minimal typed router exists, while nested routing, React Server Components, and automatic JS/TS bindings are still ahead. See [current support and limits](IMPLEMENTED.md).
+LeanReact is pre-1.0 (v0.5.0, with v0.6 in progress), and APIs can change between minor releases. Apps have one canonical shape: hook components over `LeanReact.Domain`, with typed endpoint pages, loads and commands, view tables, `useDraft`, and the frozen workbench widgets. See [the canonical UI paradigm](CANONICAL_UI.md). Pages render on the server with `LeanReact.Reference`, and the browser hydrates them. Only a subset of Lean compiles to JavaScript, and nested routing, React Server Components and automatic JS/TS bindings are still ahead. See [current support and limits](IMPLEMENTED.md).
 
 To build your own screen, follow the [how-to guide](HOW_TO.md). If you’re using a coding agent, ask it to read [SKILL.md](../SKILL.md) first.
 

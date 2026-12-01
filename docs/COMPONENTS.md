@@ -1,5 +1,7 @@
 # Declarative components: design principles
 
+> **Experimental since LeanReact v0.6.** Apps are written with hooks (`component fun … => do`) over `LeanReact.Domain`. That is the one canonical paradigm ([CANONICAL_UI.md](CANONICAL_UI.md); DDD v2 golden spec §2.3, signed off 2026-11-30). The `LeanReact.Program.{Component,Host,Testing,Props}` surface described here stays tested and usable as an experiment. `LeanReact.Domain` does not export it, and new features land on the hook path.
+
 Status: design, 2026-09-23. P1 (core types), P2 (host), P3 (commands and subscriptions), P4 (native testing), P5 (proofs) and P6 (typed calls) are implemented in `LeanReact.Program`; see [P1–P6 as built](COMPONENTS_PLAN.md#p1p6-as-built) and `examples/lean/Examples/Program.lean`. Implementation plan: [COMPONENTS_PLAN.md](COMPONENTS_PLAN.md). Purge: [LR-13](https://github.com/theoriclabs/lean-react/issues/43). Companion to LeanAPI's [typed endpoints](https://github.com/theoriclabs/leanapi/blob/main/docs/ENDPOINTS.md), which applies the same ideas to the server.
 
 **The goal:** read a component's definition and know three things:
@@ -134,9 +136,9 @@ def Board : Component GameView Model Msg := { init := fun g => ({ game := g }, .
 - `Component.simulate : List Msg → Model` and the pure `view` run in Lean with no browser.
 - Browser tests stay for the host runtime and real DOM behavior.
 
-**10. The low level stays, for now.**
-- The hook API remains as an escape hatch, the way `Route` does in LeanAPI.
-- New code uses components; existing examples migrate one by one.
+**10. Hooks are the canonical surface; this model is an experiment beside them.**
+- Since v0.6, hooks with `LeanReact.Domain` are how apps are written: pages, loads, commands, `useDraft` and the frozen workbench widgets are all built on them. See [CANONICAL_UI.md](CANONICAL_UI.md).
+- `LeanReact.Program.{Component,Host,Testing,Props}` is experimental. It is not exported from `LeanReact.Domain`, examples are not migrated to it, and it does not get its own pages, loads or widgets.
 
 ## Keeping each tool focused: purge LeanApp from LeanReact
 

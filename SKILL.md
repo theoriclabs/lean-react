@@ -25,9 +25,12 @@ Keep reusable engine code and application code in their separate directories. Sh
 
 ## Choose a maintained example
 
+Write apps with hook components (`component fun … => do`) over `import LeanReact.Domain`. `LeanReact.Program.{Component,Host,Testing,Props}` is experimental: do not build new app features on it. Workbench drafts use `useDraft`, and the workbench widgets follow a frozen contract; a breaking change to the code editor's records registers `leanreact.code_editor@2`. See [the canonical UI paradigm](docs/CANONICAL_UI.md).
+
 Read only the example and reference relevant to the task:
 
 - Components, callback props, generic lists, interchangeable fields/layouts, service injection: [Tickets components](examples/lean/Examples/Tickets/Components.lean).
+- A seeded, live-validated workbench draft with the code editor, profiler views and split pane: [useDraft source](engine/LeanReact/Domain/Drafts.lean), [Playground-shaped workbench](tests/domain/Drafts.lean), [widget contract tests](tests/domain/WidgetContract.lean).
 - Raw drafts, focused fields, keyed collection rows and accumulated errors: [Collections](examples/lean/Examples/Collections.lean), [Forms API source](engine/LeanReact/Forms.lean).
 - Shared contexts and separate compiled libraries: [library generator](examples/lean/Examples/GenerateComposability.lean), [linking guide](docs/COMPOSABILITY.md).
 - Shared domain rules, IDs, and operations: [Tickets domain](examples/lean/Examples/Tickets/Domain.lean), [contracts](examples/lean/Examples/Tickets/Contracts.lean), [ontology source](https://github.com/theoriclabs/leanontology/blob/main/LeanOntology.lean).

@@ -3,6 +3,12 @@ import LeanReact.Program.Cmd
 
 /-! # Components: a state machine plus a view
 
+**Experimental (LeanReact v0.6).** `LeanReact.Program.{Component,Host,Testing,Props}` is an
+experimental surface. `LeanReact.Domain` does not import or export it, and new app code uses
+hooks (`component fun … => do`) with `LeanReact.Domain` instead (docs/CANONICAL_UI.md). The
+module stays tested and supported for existing users, but it may change or be removed in a
+minor release.
+
 ```
 def Counter : Program.Component Unit Nat Msg where
   init _ := (0, .none)

@@ -3,6 +3,12 @@ import LeanApi.Props.Kernel
 
 /-! # Proofs about components
 
+**Experimental (LeanReact v0.6).** `LeanReact.Program.{Component,Host,Testing,Props}` is an
+experimental surface. `LeanReact.Domain` does not import or export it, and new app code uses
+hooks (`component fun … => do`) with `LeanReact.Domain` instead (docs/CANONICAL_UI.md). The
+module stays tested and supported for existing users, but it may change or be removed in a
+minor release.
+
 A component is a transition system: the world is its `Model`, a request is a message, a step is
 `update`, and the step's output is the command. `Component.toSys` states it against LeanAPI's
 property kernel (`LeanApi.Props.Kernel`, which has no server import), so the kernel's proof

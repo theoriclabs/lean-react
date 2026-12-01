@@ -150,7 +150,10 @@ structure Form (Raw Value : Type) where
   reset : Action Unit
 
 /-- One raw state cell; changing parser/initial props does not silently overwrite edits.
-Reset explicitly restores the initial value from the render that supplied that reset Action. -/
+Reset explicitly restores the initial value from the render that supplied that reset Action.
+
+Internal (LeanReact v0.6): a dependency of the canonical path, not an authoring surface. Apps
+use `LeanReact.Domain.useDraft` for workbench drafts and `form` for endpoint forms. -/
 def useForm (parser : DraftParser Raw Value) (initial : Raw) (site : String := "") : Hook (Form Raw Value) := do
   let state ← useState initial site
   pure {

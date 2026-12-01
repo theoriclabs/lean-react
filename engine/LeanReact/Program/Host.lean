@@ -4,6 +4,12 @@ import LeanJS.StackSafe
 
 /-! # The host: a `Component` as a React element
 
+**Experimental (LeanReact v0.6).** `LeanReact.Program.{Component,Host,Testing,Props}` is an
+experimental surface. `LeanReact.Domain` does not import or export it, and new app code uses
+hooks (`component fun … => do`) with `LeanReact.Domain` instead (docs/CANONICAL_UI.md). The
+module stays tested and supported for existing users, but it may change or be removed in a
+minor release.
+
 One generic hook component runs every program:
 * the model lives in one cell (the latest value) mirrored into one state slot (for rendering);
 * `dispatch msg` applies `update` to the latest model at once, so two dispatches in one event

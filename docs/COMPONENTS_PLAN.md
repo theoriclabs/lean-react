@@ -1,5 +1,7 @@
 # Declarative components: implementation plan
 
+> **Superseded direction (LeanReact v0.6).** Hooks over `LeanReact.Domain` are the canonical way to write apps, and `LeanReact.Program.{Component,Host,Testing,Props}` is experimental ([CANONICAL_UI.md](CANONICAL_UI.md); DDD v2 golden spec §2.3). The phases below that are built (P1–P6) stay as an experiment. The plan to make components the default and hooks the escape hatch (P7, P8) is not pursued.
+
 Status: plan, 2026-09-23. Design: [COMPONENTS.md](COMPONENTS.md). Related: [LR-13, purge LeanApp](https://github.com/theoriclabs/lean-react/issues/43).
 
 The design in one line: **a component is a state machine plus a view, in pure Lean.**
@@ -44,7 +46,7 @@ flowchart LR
 | P5 Proofs | [LR-19](https://github.com/theoriclabs/lean-react/issues/49) | `Component.toSys`; invariants of `update`, theorems about `view` | P4, LeanProps extraction | M |
 | P6 Typed server calls | [LR-20](https://github.com/theoriclabs/lean-react/issues/50) | `Cmd.call` typed by LeanAPI endpoint signatures | P3, LeanAPI spec split | L |
 | P7 Migration | [LR-21](https://github.com/theoriclabs/lean-react/issues/51) | Counter, Forms, Tickets, then the leanchess UI | P3 (P6 for typed calls) | L |
-| P8 Notation, docs, wind-down | [LR-22](https://github.com/theoriclabs/lean-react/issues/52) | Optional JSX-like `html!`, docs, hook API for escape hatches only | P7 | M |
+| P8 Notation, docs, wind-down | [LR-22](https://github.com/theoriclabs/lean-react/issues/52) | Optional JSX-like `html!`, docs (not pursued since v0.6: hooks are canonical) | P7 | M |
 
 LR-13 (the purge) is independent and can land any time. It should land before P7, so migration doesn't touch code that's about to be deleted.
 
@@ -278,7 +280,7 @@ In order, each a separate PR:
   - COMPONENTS.md goes from design to reference;
   - the README gets a short example;
   - a blog post, like LeanAPI's.
-- **The hook API** stays, documented as the low-level escape hatch, like `Route` in LeanAPI. Removing it is a later decision, made only when nothing uses it.
+- **The hook API** was planned to become the low-level escape hatch. Since v0.6 it is the canonical surface instead, and this component model is experimental ([CANONICAL_UI.md](CANONICAL_UI.md)).
 
 ## Tickets
 
@@ -296,7 +298,7 @@ In order, each a separate PR:
 |---|---|
 | LeanJS cannot compile a construct the design relies on (nested inductives, existentials, `FromJson`) | P0 answers each question first; each has a fallback that moves the work to the host |
 | Walking `Html` every render is slow for big views (a chess board) | `Html.lazy` keyed subtrees and React keys; measure with the existing benchmark script in P2 |
-| Two component models coexist for a while | Interop both ways (P2); hooks are documented as the escape hatch; migration is ordered |
+| Two component models coexist for a while | Interop both ways (P2). Since v0.6 hooks are canonical and `Program` is experimental, so nothing migrates. |
 | Typed calls need the LeanAPI spec split, which may be large | P3's `Cmd.perform` bridge unblocks migration without it; P6 lands when the split does |
 | The property kernel extraction changes LeanAPI's imports | It is a mechanical move with re-exports; LeanAPI's axiom audit and evidence check gate it |
 | The repo has no CI | Each phase's gates run locally, as in LR-13; add CI once the org's GitHub Actions billing is fixed |

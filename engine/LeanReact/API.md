@@ -248,6 +248,8 @@ Verification: `sh tests/runtime/check-lean.sh` compiles the library and this com
 
 ## P06: parser-driven drafts and composable editors
 
+Since v0.6, apps edit a server-seeded value with `LeanReact.Domain.useDraft seed rules key`. It returns `value`, `errors := rules value`, `dirty`, `set`, `modify` and `reset`, follows a new seed while unedited, and keeps edits otherwise. Using `useForm` directly is internal; see [the canonical UI paradigm](../../docs/CANONICAL_UI.md#usedraft). The parser-driven drafts below remain the building blocks for `form`.
+
 Importing `LeanReact` now also imports `LeanReact.Forms` and `LeanReact.Resources`. Forms use the existing `Ontology.Lens` and `Ontology.Validation` APIs. Their implementation is ordinary Lean over the P03 state/action primitives; no form rule or Tickets parser is reimplemented in JavaScript.
 
 `DraftParser Raw Value` contains `parse : Raw → Validation Value` and `format : Value → Raw`. `Draft Raw Value` contains the exact raw value plus the separate parsed result. `Draft.create`/`replace` reparse without replacing invalid text with a valid fallback. Formatting is explicit; it never runs automatically on each edit. Caller-supplied format/parse and map/inverse functions are not assumed to have proven round-trip laws.

@@ -1,11 +1,11 @@
 # LeanDB Views & Playground Workbench: Implementation Plan (v0.5)
 
-**Status:** Planned (`v0.4.2` → `v0.5.0`)
+**Status:** Shipped in `v0.5.0`. This is the historical plan; file references are corrected to the shipped tree. For v0.6, the DDD v2 golden spec (LR-1 to LR-3) and [CANONICAL_UI.md](CANONICAL_UI.md) supersede it.
 **Epic:** [THE-229](https://linear.app/theoric/issue/THE-229/leanreact-v05-leandb-views-viewtable-playground-workbench-and-ssr)
 **Blocked By:**
 - LeanDB v0.10 ([THE-228](https://linear.app/theoric/issue/THE-228/leandb-v010-portable-views-sql-projections-and-live-entity)) — `LeanDB/docs/views_and_projections_plan.md`
 - LeanAPI v0.7 ([THE-231](https://linear.app/theoric/issue/THE-231/leanapi-v07-typed-query-params-view-streaming-sse-caching-and-dbapi)) — `leanapi/docs/VIEWS_AND_STREAMS_PLAN.md`
-**Master Roadmap:** [leandb_leanreact_views_roadmap.md](../../tsim/docs/leandb_leanreact_views_roadmap.md)
+**Master Roadmap:** `docs/leandb_leanreact_views_roadmap.md` in the tsim repository
 **Related:** [COMPONENTS_PLAN.md](COMPONENTS_PLAN.md), [IMPLEMENTED.md](IMPLEMENTED.md)
 
 The goal in one sentence: **make LeanReact a zero-compromise frontend for both live LeanDB data views (tables, tabs, filters, SSR) and interactive split-pane command workbenches (TSim Playground: HW dropdown, manifest editor, kernel DSL selector, code editor, `Simulate` → virtual profiler/tracer).**
@@ -152,14 +152,14 @@ def useCommand (ep : CommandEndpoint I E O P) : Hook (CommandHandle I O E P)
 - Works identically as `Cmd.callStream` in `LeanReact.Program` (`Html Msg`) for pure state-machine workbenches!
 
 #### 2. Foreign `CodeEditorHandle` Protocol (`engine/LeanReact/Widgets/CodeEditor.lean`, `adapters/server/browser/CodeEditor.mjs`)
-- A typed Lean foreign-component wrapper over CodeMirror 6 (minimal bundle, first-class Triton/Python, PTX, CUDA/C++, and JSON grammars) that never lets React re-renders clobber cursor position or undo history:
+- A typed Lean foreign-component wrapper (`leanreact.code_editor`) that never lets React re-renders clobber cursor position or undo history. *As shipped, the adapter is a dependency-free `textarea`, and the plan's CodeMirror 6 grammars are not bundled. The [frozen contract](CANONICAL_UI.md#the-frozen-leaf-widget-contract) allows swapping the implementation under the same ID if props and operations keep their meaning.*
   - **Props:** `language : String`, `initialValue : String`, `readOnly : Bool := false`, `annotations : Array LineAnnotation := #[]` (compiler diagnostics + per-line stall-heat bars), `onChange : Option (String → Action Unit)`, `onLineClick : Option (Nat → Action Unit)`.
   - **Imperative ref (`CodeEditorHandle`):** `getValue`, `setValue` (when switching starter templates or loading `/playground/:run`), `setLanguage`, `setAnnotations`, `revealLine (line : Nat)` (invoked when clicking a hotspot PC in the right-pane profiler).
 
 #### 3. Manifest Draft Editor, SplitPane & SVG Profiler Widgets
 - **`ManifestEditor` (`engine/LeanReact/Widgets/ManifestEditor.lean`):** JSON/structured draft editor backed by `CodeEditorHandle` (mode `"json"`) + live client-side Lean codec validation (`Domain.decode`) showing field errors inline before `Simulate` fires.
 - **`SplitPane` (`engine/LeanReact/Widgets/SplitPane.lean`):** responsive resizable two-pane workbench container with `Cmd/Ctrl+Enter` shortcut binding.
-- **`SVG` & `TraceViewer` (`engine/LeanReact/SVG.lean`, `engine/LeanReact/Widgets/TraceViewer.lean`):** verify all SVG primitives compile cleanly in `Element` views and ship reusable stacked stall-breakdown bar charts + virtualized PC/SASS trace table (`VirtualList` + `ViewTable`).
+- **`SVG` & profiler views (`engine/LeanReact/SVG.lean`, `engine/LeanReact/Widgets/ProfilerViz.lean`):** verify all SVG primitives compile cleanly in `Element` views and ship `metricStrip`, the stacked `stallBreakdownChart`, and the virtualized PC/SASS `hotspotTraceTable` (`VirtualList` + `ViewTable`). *(The plan called this `TraceViewer`; no module by that name exists.)*
 
 ---
 
@@ -178,7 +178,7 @@ def useCommand (ep : CommandEndpoint I E O P) : Hook (CommandHandle I O E P)
 - Guard `setInterval(checkCookie, 250)` (`App.mjs:134`): when `bootstrap.csrfCookie === ""` (e.g., `PublicPagesApp` / anonymous views), do **not** start the 250ms polling timer.
 - Propagate `CachePolicy` headers (`ETag`, `Cache-Control`) from `LeanAPI v0.7` (`THE-237`) on public HTML and preloaded JSON responses.
 
-#### 3. `LeanApi.DbApi` (`schema%`) Adapter (`adapters/server/DbApiAdapter.lean`)
+#### 3. `LeanApi.DbApi` (`schema%`) Adapter (`adapters/server/LeanReactServer/DbApiAdapter.lean`)
 - Mount `LeanReact` pages directly on top of a `LeanApi.DbApi` service via `THE-238` (`DbApi` → `LeanContract` + `PageRoute` bridge), letting TSim serve both its proved `/v2/*` JSON API and its LeanReact Benchmarks + Playground web UI from one binary and one LeanDB pool.
 
 #### 4. Live SSE Invalidation (`adapters/server/browser/App.mjs`, `engine/LeanReact/Domain/App.lean`)
