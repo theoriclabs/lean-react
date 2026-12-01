@@ -10,12 +10,14 @@ export interface HttpOperation<Identity, Input, Output, Error, Progress = never>
   readonly queryParams: readonly QueryParameter[];
   readonly maxBodyBytes: number | null; readonly describePolicy: string;
   readonly input: Codec<Input>; readonly output: Codec<Output>; readonly error: Codec<Error>;
+  readonly progress?: Codec<Progress>;
   readonly encodeInput: (input: Input) => unknown; readonly decodeOutput: (value: unknown) => Output;
   readonly decodeProgress?: (value: unknown) => Progress;
   readonly decodeError?: (value: unknown) => Error; readonly errorStatus?: (error: Error) => number;
 }
+/** `versionAhead`: `503 storage.version_ahead`, the server's stored data is newer than its code; retry later. */
 export declare class CallFailure extends Error {
-  readonly kind: "transport" | "protocol" | "decode" | "incompatible" | "unauthenticated" | "forbidden" | "cancelled";
+  readonly kind: "transport" | "protocol" | "decode" | "incompatible" | "unauthenticated" | "forbidden" | "cancelled" | "versionAhead";
   readonly code: string; readonly detail: unknown;
 }
 export interface CallOptions<Progress = never> { readonly signal?: AbortSignal; readonly onProgress?: [Progress] extends [never] ? never : (progress: Progress) => void }
@@ -66,5 +68,5 @@ export interface Client {
   verifyManifest(): Promise<void>;
 }
 export declare function createClient(options?: ClientOptions): Client;
-export declare function decodeHttpReply<Identity, Input, Output, Error, Progress>(operation: HttpOperation<Identity, Input, Output, Error, Progress>, status: number, body: unknown): Result<Output, Error>;
+export declare function decodeHttpReply<Identity, Input, Output, Error, Progress>(operation: HttpOperation<Identity, Input, Output, Error, Progress>, status: number, body: unknown, errorCode?: string | null): Result<Output, Error>;
 export declare function canonical(value: unknown): string;
