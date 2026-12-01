@@ -2,7 +2,9 @@
    - `generated/declarative.mjs`: LeanJS for `Declarative.appComponent` (the golden spec pages);
    - `generated/tsim/`: the generated client for the spec's `api` (query parameters, the
      `SimulateKernel` progress schema);
-   - `generated/declarative.json`: real in-memory view outputs and codec bytes. -/
+   - `generated/declarative.json`: real in-memory view outputs and codec bytes. Its `e2e` part is
+     what `tests/browser/declarative/server.mjs` answers in Chromium: the benchmarks view for every
+     hardware × order × direction, catalog filters, every `SimStage`, and a profiled receipt. -/
 import tests.domain.Declarative
 import LeanContract.Browser
 import LeanContract.Generate
@@ -52,6 +54,25 @@ def main : IO Unit := do
   let run ← parsed (Ref.parse "7")
   let receipt : SimReceipt :=
     { run, output := { status := .verified, simulatorSha := "abc123", profiles := [] } }
+  -- The E2E server's answers: real view outputs for every sort a header click can ask for.
+  let mut sorted : Array (String × Lean.Json) := #[]
+  for (hwTag, hardware) in [("H200", Hardware.H200), ("B200", .B200), ("B300", .B300)] do
+    for (orderTag, order) in [("absErrorBps", VerifiedBenchmarks.OrderField.absErrorBps),
+        ("actualNs", .actualNs), ("simulatedNs", .simulatedNs)] do
+      for (dirTag, dir) in [("asc", OrderDir.asc), ("desc", .desc)] do
+        sorted := sorted.push (s!"{hwTag}.{orderTag}.{dirTag}", ← bench { hardware, order, dir })
+  let filtered := [("|", ({} : KernelCatalog.Params)), ("gemm|", { family := some .gemm }),
+    ("attention|", { family := some .attention }), ("rmsnorm|", { family := some .rmsnorm }),
+    ("|liger", { origin := some .liger })]
+  let mut catalogs : Array (String × Lean.Json) := #[]
+  for (key, input) in filtered do
+    catalogs := catalogs.push (key, ← catalog input)
+  let profiled : SimReceipt := { run, output := { status := .verified, simulatorSha := "abc123", profiles := [
+    { caseId := "case-0", cycles := some 182400, predictedPs := some 9570000,
+      resources := some { registersPerThread := 96, occupancyBps := 7500 },
+      stalls := [{ cause := "Memory dependency", bps := 6200 }, { cause := "Barrier", bps := 1800 }],
+      hotspots := [{ pc := "0x0040", opcode := "LDG.E.128", stallCycles := 48210 },
+                   { pc := "0x00a8", opcode := "HMMA.16816.F32", stallCycles := 12030 }] }] } }
   IO.FS.writeFile "tests/domain/generated/declarative.json" (Lean.Json.mkObj [
     ("benchmarks", .mkObj [
       ("H200", ← bench { hardware := .H200 }), ("B200", ← bench { hardware := .B200 }),
@@ -63,4 +84,15 @@ def main : IO Unit := do
     ("seed", ← read (api.PlaygroundSeed "").operation () { slug := "rmsnorm-a" } data),
     ("stage", Wire.codec.encode SimStage.compiling),
     ("receipt", Wire.codec.encode receipt),
-    ("tosRequired", api.SimulateKernel.operation.contract.errorCodec.encode .tosRequired)]).compress
+    ("tosRequired", api.SimulateKernel.operation.contract.errorCodec.encode .tosRequired),
+    ("e2e", .mkObj [
+      ("benchmarks", .mkObj sorted.toList),
+      ("limit2", .mkObj [("H200", ← bench { hardware := .H200, limit := 2 }),
+        ("H200.next", ← bench { hardware := .H200, limit := 2, cursor := some cursor }),
+        ("B200", ← bench { hardware := .B200, limit := 2 }), ("B300", ← bench { hardware := .B300, limit := 2 })]),
+      ("catalog", .mkObj catalogs.toList),
+      ("seeds", .mkObj [("rmsnorm-a", ← read (api.PlaygroundSeed "").operation () { slug := "rmsnorm-a" } data),
+        ("attn-c", ← read (api.PlaygroundSeed "").operation () { slug := "attn-c" } data)]),
+      ("stages", .arr (#[SimStage.queued, .compiling, .executing, .profiling].map Wire.codec.encode)),
+      ("receipt", Wire.codec.encode profiled),
+      ("rateLimited", api.SimulateKernel.operation.contract.errorCodec.encode .rateLimited)])]).compress
