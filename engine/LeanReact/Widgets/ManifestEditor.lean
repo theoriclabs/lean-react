@@ -1,6 +1,17 @@
 import LeanReact.Widgets.CodeEditor
 import LeanOntology.Codec
 
+/-! # Manifest editor (frozen leaf-widget contract, LeanReact v0.6)
+
+1. **Props:** `ManifestEditorProps M` has `Action` callbacks and no `Lean.Json`. Live
+   validation is typed: `onChange : String → Validation M → Action Unit` receives the raw text
+   and its decode through `M`'s `Wire` codec, the same codec the server uses.
+2. **Constructor:** `manifestEditor [Wire M] props`.
+3. **Foreign ID:** none of its own. It composes `codeEditor` (`leanreact.code_editor`) in
+   `json` mode, and `onReady`/`onGone` pass that editor's handle through.
+4. **Reference render:** the code editor's reference render plus an error list
+   (`aria-label="Manifest errors"`) that is hidden when the draft decodes. -/
+
 namespace LeanReact
 open Ontology
 

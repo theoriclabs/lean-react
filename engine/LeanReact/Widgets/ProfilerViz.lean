@@ -3,6 +3,17 @@ import LeanReact.Domain.ViewTable
 import LeanReact.Widgets.CodeEditor
 import LeanJS.Portable
 
+/-! # Profiler views (frozen leaf-widget contract, LeanReact v0.6)
+
+1. **Props:** `ProfilerMetric`, `StallBucket` and `HotspotTraceProps`/`HotspotTraceRow` are
+   Lean records of exact integers (`bps` is basis points, `raw` is scaled by `decimals`). The
+   only callback is the hotspot editor read, and none of them holds `Lean.Json`.
+2. **Constructors:** `metricStrip`, `stallBreakdownChart`, `hotspotTraceTable`.
+3. **Foreign ID:** none. These are plain DOM and SVG. A hotspot row with a `sourceLine`
+   reveals that line through a `CodeEditorHandle` read at click time.
+4. **Reference render:** the same DOM and SVG elements, so the SSR markup is what the browser
+   hydrates. -/
+
 namespace LeanReact
 
 structure StallBucket where

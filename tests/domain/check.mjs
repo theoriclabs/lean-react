@@ -16,12 +16,14 @@ const base = (await capture('lake', ['env', 'printenv', 'LEAN_PATH'], { cwd })).
 const env = { ...process.env, LEAN_PATH: `${build}${path.delimiter}${base}` };
 const lean = (args, options = {}) => run('lean', args, { cwd, env, ...options });
 
-for (const module of ['Command', 'Widgets', ...(workbenchOnly ? [] : ['SignUpEvolution', 'PostViews', 'Browser'])]) {
+for (const module of ['Command', 'Widgets', 'Drafts', 'WidgetContract', 'Canonical', ...(workbenchOnly ? [] : ['SignUpEvolution', 'PostViews', 'Browser'])]) {
   await lean(['-o', path.join(build, `tests/domain/${module}.olean`), `tests/domain/${module}.lean`]);
 }
 
 await lean(['--run', 'tests/domain/GenerateWorkbench.lean']);
-await run('node', ['--test', 'tests/domain/workbench.test.mjs'], { cwd });
+// LR-1: `useDraft` and the frozen leaf-widget contract (SSR markup and adapter layout fixtures).
+await lean(['tests/domain/GenerateWidgets.lean']);
+await run('node', ['--test', 'tests/domain/workbench.test.mjs', 'tests/domain/widgets.test.mjs'], { cwd });
 if (workbenchOnly) process.exit(0);
 
 const expected = JSON.parse(await readFile(path.join(cwd, 'tests/domain/negative/expected.json'), 'utf8'));

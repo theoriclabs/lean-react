@@ -1,5 +1,16 @@
 import LeanReact.Widgets.CodeEditor
 
+/-! # Split pane (frozen leaf-widget contract, LeanReact v0.6)
+
+1. **Props:** `SplitPaneProps` holds the two panes, the initial and bounding percentages, and
+   `onSubmitShortcut : Option (Action Unit)` for Cmd/Ctrl+Enter anywhere inside the panes.
+   It has no `Lean.Json`.
+2. **Constructor:** `splitPane props`.
+3. **Foreign ID:** none. It is a hook component (`stable:LeanReact.SplitPane`), resizable with
+   the pointer and with the keyboard (arrows ±5, Home, End) on a `separator`.
+4. **Reference render:** the same CSS grid, with the divider's `aria-valuenow` at the clamped
+   initial percentage. -/
+
 namespace LeanReact
 
 inductive SplitDirection where

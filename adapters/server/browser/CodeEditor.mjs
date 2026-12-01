@@ -2,9 +2,32 @@
 import * as React from 'react';
 import { ctor, fromBool, registerForeign, runAction, runtime } from './runtime/leanjs-react.mjs';
 
+/**
+ * The frozen contract of the `leanreact.code_editor` foreign widget (LeanReact v0.6,
+ * `LeanReact.Widgets.CodeEditor`). This adapter decodes the Lean records below by field
+ * position, so these lists must match the Lean structures exactly. Removing, reordering or
+ * retyping a field, or changing what a field or operation means, is a breaking change: ship a new
+ * adapter registered as `leanreact.code_editor@2` and keep this one until it is removed.
+ * `tests/domain/widgets.test.mjs` checks these lists against the compiled Lean structures.
+ */
+export const codeEditorContract = Object.freeze({
+  id: 'leanreact.code_editor',
+  props: Object.freeze(['language', 'initialValue', 'readOnly', 'annotations', 'onChange', 'onLineClick',
+    'onSubmitShortcut', 'ariaLabel', 'rows']),
+  annotation: Object.freeze(['line', 'message', 'severity', 'heatBps']),
+  ops: Object.freeze(['getValue', 'setValue', 'setLanguage', 'setAnnotations', 'revealLine']),
+});
+
 const option = value => value.tag === 'Option.some' ? value.fields[0] : undefined;
+/** Name a Lean record's fields by the frozen layout; a Lean build with another layout fails loudly. */
+function fields(names, value, record) {
+  if (value?.fields?.length !== names.length)
+    throw new TypeError(`${codeEditorContract.id}: ${record} has ${value?.fields?.length} fields, the adapter expects ${names.length}; ` +
+      `a changed layout needs a new adapter registered as ${codeEditorContract.id}@2`);
+  return Object.fromEntries(names.map((name, index) => [name, value.fields[index]]));
+}
 const annotationProps = values => values.map(value => {
-  const [line, message, severity, heat] = value.fields;
+  const {line, message, severity, heatBps: heat} = fields(codeEditorContract.annotation, value, 'LineAnnotation');
   const bps = option(heat);
   return {line, message, severity, heat: bps === undefined ? undefined : Number(bps > 10000n ? 10000n : bps)};
 });
@@ -71,19 +94,23 @@ function CodeEditor({ref, language, initialValue, readOnly, annotations, onChang
 }
 
 export function registerCodeEditor() {
-  registerForeign('leanreact.code_editor', {
+  registerForeign(codeEditorContract.id, {
     component: CodeEditor,
     props: value => {
-      const [language, initialValue, readOnly, annotations, onChange, onLineClick, onSubmitShortcut, ariaLabel, rows] = value.fields;
+      const {language, initialValue, readOnly, annotations, onChange, onLineClick, onSubmitShortcut, ariaLabel, rows} =
+        fields(codeEditorContract.props, value, 'CodeEditorProps');
       return {language, initialValue, readOnly: fromBool(readOnly), annotations: annotationProps(annotations),
         onChange: option(onChange), onLineClick: option(onLineClick), onSubmitShortcut: option(onSubmitShortcut), ariaLabel, rows: String(rows)};
     },
-    ops: invoke => ctor('LeanReact.CodeEditorOps.mk', [
-      invoke('getValue', [], value => value),
-      value => invoke('setValue', [value]),
-      language => invoke('setLanguage', [language]),
-      annotations => invoke('setAnnotations', [annotationProps(annotations)]),
-      line => invoke('revealLine', [line]),
-    ]),
+    ops: invoke => {
+      const operations = {
+        getValue: invoke('getValue', [], value => value),
+        setValue: value => invoke('setValue', [value]),
+        setLanguage: language => invoke('setLanguage', [language]),
+        setAnnotations: annotations => invoke('setAnnotations', [annotationProps(annotations)]),
+        revealLine: line => invoke('revealLine', [line]),
+      };
+      return ctor('LeanReact.CodeEditorOps.mk', codeEditorContract.ops.map(name => operations[name]));
+    },
   });
 }

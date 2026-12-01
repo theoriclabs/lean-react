@@ -3,6 +3,24 @@ import LeanReact.Handle
 import LeanReact.Cell
 import LeanReact.Program.Effects
 
+/-! # Code editor (frozen leaf-widget contract, LeanReact v0.6)
+
+Every `LeanReact.Widgets` module has the same four parts (docs/CANONICAL_UI.md):
+1. **Props:** `CodeEditorProps` is a Lean record with `Action` callbacks and no `Lean.Json`.
+2. **Constructor:** `codeEditor props (onReady := …) (onGone := …)`.
+3. **Foreign ID:** `codeEditorForeignId` (`leanreact.code_editor`). The browser adapter
+   (`registerCodeEditor` in `adapters/server/browser/CodeEditor.mjs`) is registered under it
+   with `registerForeign` and decodes `CodeEditorProps`, `LineAnnotation` and `CodeEditorOps`
+   by field position.
+4. **Reference render:** a `textarea` plus a line-annotation list, used for SSR and for
+   native tests. Its handle runs over a reference cell.
+
+**Breaking changes bump the ID.** Removing, reordering or retyping a field of those three
+records, or changing what an existing field or operation means, is a breaking change. It ships
+as a new adapter registered under `leanreact.code_editor@2`, while `@1` (the bare ID) keeps
+working until it is removed in a later minor release. `tests/domain/WidgetContract.lean` and
+`tests/domain/widgets.test.mjs` pin the field layout on both sides. -/
+
 namespace LeanReact
 
 structure LineAnnotation where
@@ -34,6 +52,10 @@ structure CodeEditorOps where
   revealLine : Nat → Action (HandleResult Unit)
 
 abbrev CodeEditorHandle := Handle CodeEditorOps
+
+/-- The versioned foreign ID of the code editor. A breaking change to `CodeEditorProps`,
+`LineAnnotation` or `CodeEditorOps` registers `leanreact.code_editor@2` instead. -/
+def codeEditorForeignId : String := "leanreact.code_editor"
 
 namespace Internal
 
@@ -90,7 +112,7 @@ private def editorComponent : Component EditorMount :=
       setLanguage := fun _ => pure (.ok ())
       setAnnotations := fun _ => pure (.ok ())
       revealLine := fun _ => pure (.ok ()) }
-    pure <| foreign "leanreact.code_editor" {
+    pure <| foreign codeEditorForeignId {
       props
       reference := { render := fun p => editorReference p change, ops := some fun _ => referenceOps }
       onGone := mount.onGone
@@ -103,7 +125,11 @@ private def editorComponent : Component EditorMount :=
           revealLine := fun line => mountedOp handle.alive (handle.ops.revealLine line) } } }
 
 /-- An editor with a mount-scoped imperative handle. Native rendering uses a textarea and a
-reference cell. The browser adapter owns cursor and selection state. -/
+reference cell. The browser adapter owns cursor and selection state.
+
+`onSubmitShortcut` runs on Cmd/Ctrl+Enter (not while auto-repeating, not with Alt or Shift)
+and prevents the browser default. `onReady` receives the handle after each mount, and
+`onGone` runs on unmount; both default to doing nothing. -/
 def codeEditor (props : CodeEditorProps) (onReady : CodeEditorHandle → Action Unit := fun _ => pure ())
     (onGone : Action Unit := pure ()) : Element :=
   element editorComponent ⟨props, onReady, onGone⟩
