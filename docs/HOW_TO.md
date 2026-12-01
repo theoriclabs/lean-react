@@ -445,9 +445,10 @@ A Lean typecheck proves that a source program elaborates. It does not prove that
 | Compiler lowering or ABI | `npm run test:compiler`; this includes native/generated parity and rejection checks. |
 | The actual Tickets generator in isolation | `npm run test:compiler:integration`, after the compiler suite. |
 | Shared runtime behavior | `npm run test:runtime`. |
-| Endpoint pages (`form`, `call`, `load`, `App`) | `npm run test:domain`; also runs in `npm test`. |
+| Endpoint pages (`form`, `call`, `load`, `App`), declarative pages and their compile-fail fixtures | `npm run test:domain`; also runs in `npm test`. |
+| Byte-identical LeanJS output (two Lean processes, two temporary directories, SHA-256 per emitted file) | `npm run test:determinism`; also runs in `npm test`. |
 | The full regular suite | `npm test`. |
-| Browser interactions | `npm run test:browser`. |
+| Browser interactions, including the declarative pages in Chromium | `npm run test:browser` (builds the examples and, with `node scripts/build-declarative.mjs`, the declarative E2E bundle). |
 | The `leanreact build/dev/test` command | `npm run test:cli` (needs Chromium). |
 | README captures after visual changes | `npm run screenshots`. |
 
