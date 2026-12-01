@@ -8,9 +8,10 @@ them by name and substitutes a code-point loop (`engine/LeanJS/Runtime.js`).
 Import only this module from portable code: it has no compiler dependency.
 
 Core `Char.isDigit`/`isAlpha`/`isUpper`/`isLower`/`isAlphanum`/`toUpper`/`toLower`,
-`String.map`/`toUpper`/`toLower`, `String.splitOn`, `String.toNat?`/`toInt?` and
-`String.isNat`/`isInt` are substituted by the compiler, so ordinary code using them is
-portable. Core `startsWith`, `endsWith`, `replace`, `trimAscii` and `lines` work on
+`String.map`/`toUpper`/`toLower`, `String.splitOn`, `String.toNat?`/`toInt?`,
+`String.isNat`/`isInt`, `String.utf8ByteSize` and `String.contains` (with a `String` pattern)
+are substituted by the compiler, so ordinary code using them is portable. Core `startsWith`,
+`endsWith`, `replace`, `trimAscii` and `lines` work on
 `String.Slice`; their portable counterparts here (`hasPrefix`, `hasSuffix`, `replaceAll`,
 `trimWhitespace`, `splitLines`, `splitWords`) return `String`s. Number formatting
 (`Nat.formatGrouped`, `Nat.formatRatio`, `Int.formatFixed`, and signed ratios and

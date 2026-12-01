@@ -1,6 +1,9 @@
 import LeanReact.Domain.App
 import LeanReact.Domain.Render
 import LeanReact.Domain.ViewTable
+import LeanReact.Domain.Command
+import LeanReact.Domain.Declarative
+import LeanReact.Domain.Collect
 import LeanReact.Domain.Program
 import LeanReact.Widgets
 import Lean.Elab.Term
@@ -118,5 +121,7 @@ namespace LeanReact
 -- The endpoint surface under `open LeanReact`.
 export LeanReact.Domain (App PageRoute Feedback notice navigate Render RenderConfig render renderWith
   viewTable facetTabs facetSelect useSearchParam useLoad NavMode LoadState LoadOptions
-  CommandHandle CommandOptions CommandStatus CommandStream useCommand useCommandWithProgress)
+  CommandHandle CommandOptions CommandStatus CommandStream useCommand useCommandWithProgress
+  Page page Prefetch ViewHandle useView viewSection viewOne tabs SortControl sortControl Facet facet
+  filterBar facetOptions wireTag signInLink)
 end LeanReact

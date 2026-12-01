@@ -74,6 +74,8 @@ private def builtin (n : Name) : Option Builtin := do
     (`String.append, 2, "(a,b)=>a+b"), (`String.length, 1, "s=>BigInt(Array.from(s).length)"),
     (`String.compare, 2, "(a,b)=>$ctor(a===b?'Ordering.eq':($stringCompare(a,b)?'Ordering.lt':'Ordering.gt'))"),
     (`String.isEmpty, 1, "s=>$bool(s.length===0)"),
+    -- UTF-8 length without a byte array (domain rules bound sizes: `source.utf8ByteSize ≤ max`).
+    (`String.utf8ByteSize, 1, "s=>BigInt(new TextEncoder().encode($checked(s)).length)"),
     (`String.decEq, 2, "(a,b)=>$dec(a===b)"),
     (`String.decidableLT, 2, "(a,b)=>$dec($stringCompare(a,b))"),
     (`String.toList, 1, "s=>$list(Array.from(s,$char))"),
@@ -96,6 +98,12 @@ private def builtin (n : Name) : Option Builtin := do
     (`String.toUpper, 1, "s=>$stringMap($toUpper,s)"), (`String.toLower, 1, "s=>$stringMap($toLower,s)"),
     -- Core string parsing and splitting go through byte positions and `String.Slice`.
     (`String.splitOn, 2, "$splitOn"),
+    -- Core `String.contains` with a `String` pattern (`source.contains "tsim_live_"`); its slice
+    -- searcher dictionaries only parameterize the search, so they compile to inert markers here.
+    (`String.contains, 7, "(_r,_s,_i,_l,s,p,_t)=>$bool(typeof p==='string'?$checked(s).includes($checked(p)):Array.from($checked(s)).some(ch=>BigInt(ch.codePointAt(0))===$codepoint(p)))"),
+    (`String.Slice.Pattern.ForwardSliceSearcher.instIteratorIdSearchStep, 1, "_=>$ctor('LeanJS.substituted.ForwardSliceSearcher',[])"),
+    (`String.Slice.Pattern.ForwardSliceSearcher.instIteratorLoopIdSearchStep, 1, "_=>$ctor('LeanJS.substituted.ForwardSliceSearcher',[])"),
+    (`String.Slice.Pattern.ForwardSliceSearcher.instToForwardSearcher_1, 1, "_=>$ctor('LeanJS.substituted.ForwardSliceSearcher',[])"),
     (`String.isNat, 1, "s=>$bool($parseNat(s)!==null)"), (`String.isInt, 1, "s=>$bool($parseInt(s)!==null)"),
     (`String.toNat?, 1, "s=>$option($parseNat(s))"), (`String.toInt?, 1, "s=>$option($parseInt(s))"),
     -- Portable helpers; the Lean reference bodies live in LeanJS.Portable.

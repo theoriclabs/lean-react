@@ -37,6 +37,12 @@ structure Column (Row SortKey : Type) where
   numeric : Bool := false
   cell : Row → Element
 
+/-- A table's sort state and how to change it (`sortControl view` for a published view):
+the active order key and direction, and what clicking a sortable header does. -/
+structure SortControl (O : Type) where
+  current : O × OrderDir
+  onSort : O → Action Unit
+
 structure VirtualConfig where
   /-- The fixed data-row height in CSS pixels. -/
   rowHeight : Nat
@@ -50,13 +56,28 @@ structure ViewTableProps (Row SortKey : Type) where
   rowKey : Row → String
   /-- Column IDs are unique. Assign a sort key to at most one column. -/
   columns : List (Column Row SortKey)
+  /-- Deprecated: use `sorting`. -/
   sort : Option (SortKey × OrderDir) := none
+  /-- Deprecated: use `sorting`. -/
   onSort : Option (SortKey → Action Unit) := none
+  /-- The sort state and its control (`sorting := some (sortControl view)`); wins over `sort`/`onSort`. -/
+  sorting : Option (SortControl SortKey) := none
   isFetching : Bool := false
   empty : Element
   onRowClick : Option (Row → Action Unit) := none
   virtualize : Option VirtualConfig := none
   ariaLabel : Option String := none
+
+attribute [deprecated ViewTableProps.sorting "use `sorting := some control` (`sortControl view`)" +typeChanged (since := "0.6.0")]
+  ViewTableProps.sort ViewTableProps.onSort
+
+set_option linter.deprecated false in
+/-- The active sort and its handler: `sorting` when given, else the deprecated `sort`/`onSort`. -/
+private def ViewTableProps.activeSort (props : ViewTableProps Row SortKey) :
+    Option (SortKey × OrderDir) × Option (SortKey → Action Unit) :=
+  match props.sorting with
+  | some control => (some control.current, some control.onSort)
+  | none => (props.sort, props.onSort)
 
 /-- Read a reconciled keyed table into the typed view, retaining the stored identities. -/
 def ViewTableProps.ofKeyedTable {Id : Type} (table : Program.KeyedTable Id Row) (key : Id → String)
@@ -77,18 +98,19 @@ private def Column.style (col : Column Row SortKey) : Array (DOM.StyleProp × St
 
 private def header [BEq SortKey] (props : ViewTableProps Row SortKey)
     (columns : Array (Column Row SortKey)) (virtual : Bool) : Element :=
+  let (active, onSort) := props.activeSort
   DOM.thead (if virtual then { style := #[(.position, "sticky"), (.top, "0"), (.background, "Canvas"), (.zIndex, "1")] }
     else {}) #[node "tr" (if virtual then #[.string "aria-rowindex" "1"] else #[]) (columns.map fun col =>
     let attrs : Array Attribute := match col.sortKey with
       | none => #[]
       | some key =>
-        let direction := match props.sort with
+        let direction := match active with
           | some (active, .asc) => if active == key then "ascending" else "none"
           | some (active, .desc) => if active == key then "descending" else "none"
           | none => "none"
         #[.string "aria-sort" direction]
     let label := #[text col.header]
-    let children := match col.sortKey, props.onSort with
+    let children := match col.sortKey, onSort with
       | some key, some onSort => #[DOM.button { onPress := some (onSort key) } label]
       | _, _ => label
     let dom : DOM.Props := { style := col.style }

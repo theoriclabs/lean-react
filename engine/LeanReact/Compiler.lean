@@ -51,6 +51,14 @@ def intrinsics (moduleName : String) : Array LeanJS.Intrinsic := #[
   bridge moduleName `LeanReact.Domain.instTypeNameAppContext "erased" 0,
   bridge moduleName `LeanReact.Domain.installAppRuntime "appInstall" 1,
   bridge moduleName `LeanReact.Domain.currentAppRuntime "appCurrent" 0,
+  -- LR-2 declarative views: a hook that fails the render on a broken input contract.
+  bridge moduleName `LeanReact.Domain.Internal.useExpected "useExpected" 3,
+  -- LeanDB v0.11's query-parameter check (reached by every `.cursor` view's `PageCursor` codec)
+  -- uses core `String.contains`, which works on UTF-8 byte positions LeanJS does not represent.
+  bridge moduleName `LeanDb.Model.SqlParam.validationError "sqlParamValidationError" 1,
+  -- Its legacy `v1.` cursor text (lowercase hex of UTF-8 bytes) decodes through `ByteArray`.
+  bridge moduleName ((Lean.Name.mkNum `_private.LeanDb.Model.Filter 0) ++ `LeanDb.Model.decodeCursorTextV1)
+    "decodeCursorTextV1" 1,
   -- Declarative components: host capabilities behind `Cmd` and `Sub`.
   bridge moduleName `LeanReact.Program.Effects.sleep "programSleep" 1,
   bridge moduleName `LeanReact.Program.Effects.nowMs "programNow" 0,
@@ -69,7 +77,9 @@ def options (moduleName : String) : LeanJS.Options := {
   hooks := { primitives := ({} : LeanJS.HookConfig).primitives ++ #[
     ⟨`LeanReact.useResource, 7, "resource", 6⟩, ⟨`LeanReact.useCell, 3, "cell", 2⟩,
     -- LR-06 router
-    ⟨`LeanReact.useLocation, 1, "router", 0⟩] }
+    ⟨`LeanReact.useLocation, 1, "router", 0⟩,
+    -- LR-2 `useView`: the checked input, or a failed render
+    ⟨`LeanReact.Domain.Internal.useExpected, 3, "expect", 2⟩] }
 }
 
 /-- `#leanreact_check App, Page`: the build-time portability check of `#leanjs_check`, with the

@@ -128,6 +128,31 @@ export const actionCatch = (_type, value, recover) => catchAction(value,
 export const hookPure = (_type, value) => pureHook(value);
 export const hookBind = (_a, _b, first, next) => runtime.bindHook(first, next);
 export const hookMap = (_a, _b, transform, value) => runtime.mapHook(transform, value);
+// `LeanDb.Model.SqlParam.validationError`, as its Lean body: a signed 64-bit integer, or text with no NUL.
+const INT64_MIN = -(2n ** 63n), INT64_MAX = 2n ** 63n - 1n;
+export const sqlParamValidationError = param => {
+  if (param.tag === 'LeanDb.Model.SqlParam.integer') {
+    const value = param.fields[0];
+    return value >= INT64_MIN && value <= INT64_MAX ? ctor('Option.none') : ctor('Option.some', ['query integer is outside signed 64-bit range']);
+  }
+  return String(param.fields[0]).includes('\u0000') ? ctor('Option.some', ['query text contains NUL']) : ctor('Option.none');
+};
+// LeanDB's private `decodeCursorTextV1`, as its Lean body: lowercase hex pairs of UTF-8 bytes.
+export const decodeCursorTextV1 = raw => {
+  const text = String(raw);
+  if (!/^[0-9a-f]*$/.test(text)) return ctor('Except.error', ['invalid query cursor text']);
+  if (text.length % 2 !== 0) return ctor('Except.error', ['invalid query cursor text length']);
+  const bytes = new Uint8Array(text.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(text.slice(2 * i, 2 * i + 2), 16);
+  try { return ctor('Except.ok', [new TextDecoder('utf-8', { fatal: true }).decode(bytes)]); }
+  catch { return ctor('Except.error', ['invalid UTF-8 in query cursor']); }
+};
+// LR-2: `LeanReact.Domain.Internal.useExpected` — the `Except.ok` value, or a render error naming the
+// broken contract (a view input that does not decode even from its declared defaults).
+export const useExpected = (_type, checked, _site) => runtime.mapHook(() => {
+  if (checked?.tag === 'Except.ok') return checked.fields[0];
+  throw new Error(String(checked?.fields?.[0] ?? 'LeanReact: unexpected value'));
+}, pureHook(unit));
 export const useCell = (_type, initial, site) => cells.useCell(initial, site);
 export const cellRead = (_type, cell) => cell.read;
 export const cellModifyGet = (_a, _b, cell, transition) => cell.modifyGet(previous => {

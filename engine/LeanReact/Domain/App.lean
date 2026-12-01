@@ -32,6 +32,10 @@ def app : App where
   pages := [ "/register" ==> registerPage, "/books/:book" ==> bookPage ]
 ```
 
+Pages over published views (LR-2) are declarative: a `Hook Element` body reads views with
+`useView` (`LeanReact.Domain.Declarative`), and `page path body (prefetch := …)` registers it.
+`path ==> body` is sugar for `page path body`.
+
 * `form`, `call` and `load` take a typed `Endpoint I E O` (`api.register`, or `api.borrow book`
   with its path fields given), so `onError` handles exactly `E`. It is always required; an
   endpoint whose error type is `Empty` uses `(onError := nofun)`.
@@ -140,6 +144,34 @@ private structure QueryCache where
   commands : Nat := 0
   entityVersions : List (String × Nat) := []
 
+/-- Which reads a page's SSR collect pass records: the reads it makes (`.current`), or also the
+read of every `tabs` option, with its cursor reset (`.allTabs`). -/
+inductive Prefetch where
+  | current
+  | allTabs
+  deriving BEq, Repr
+
+/-- A read recorded by an SSR collect pass: the published operation and its encoded input. -/
+structure CollectedRead where
+  operation : Contract.OperationId
+  input : WireValue
+  deriving BEq
+
+/-- Where an SSR collect pass (LR-3) sends what a page would read. Set only on the server, for a
+collect render whose effects are committed (`LeanReact.Domain.Collect.pass`); loads never fetch
+while it is set. -/
+structure CollectSink where
+  /-- One read: each `useView`'s current input and, under `prefetch := .allTabs`, each tab's. -/
+  read : CollectedRead → Action Unit
+  /-- The URL keys a view reads and writes (its query parameters, under its `search` prefix). -/
+  claim : Contract.OperationId → List String → Action Unit := fun _ _ => pure ()
+
+/-- URL keys claimed by more than one view, in first-claim order. Two views on one page must not
+share a key: give one a `search` prefix (`useView api.KernelCatalog (search := "bank")`). -/
+def searchOverlaps (claims : List (List String)) : List String :=
+  let all := claims.flatMap id
+  (all.filter fun key => (claims.filter (·.contains key)).length > 1).eraseDups
+
 /-- What `App` provides to its pages while rendering. -/
 structure AppContext where
   shell : Option ShellProps := none
@@ -161,6 +193,16 @@ structure AppContext where
   forgetQuery : String → Action Unit := fun _ => pure ()
   streamTransport : Option (ResourceRequest → (WireValue → Action Unit) → Contract.Transport Action) := none
   watchReads : List String → Action (Action Unit) := fun _ => pure (pure ())
+  /-- Replace several search parameters in one history entry (`none` removes one). -/
+  updateSearchAll : List (String × Option String) → NavMode → Action Unit := fun _ _ => pure ()
+  /-- Claim URL keys for a mounted view; returns the release. Overlapping claims show an alert. -/
+  claimSearch : List String → Action (Action Unit) := fun _ => pure (pure ())
+  /-- The gateway's sign-in path (`signInLink`). -/
+  signInPath : String := "/sign-in"
+  /-- SSR collect mode (LR-3): set only for a server's collect pass. -/
+  collect : Option CollectSink := none
+  /-- The matched page's prefetch policy (`page … (prefetch := .allTabs)`). -/
+  prefetch : Prefetch := .current
   deriving TypeName
 
 def AppContext.invalidateFor (app : AppContext) (entities : List String) : Action Unit :=
@@ -168,23 +210,54 @@ def AppContext.invalidateFor (app : AppContext) (entities : List String) : Actio
 
 def appContext : Context AppContext := createContext "LeanReact.Domain.AppContext" {}
 
+/-- A value's wire tag: an enum constructor's name (`H200`), a string, or a number's digits. -/
+def wireTag [Wire F] (value : F) : String :=
+  match (Wire.codec (α := F)).encode value with
+  | .str text => text
+  | .num n => if n.exponent == 0 then toString n.mantissa else ""
+  | .bool flag => if flag then "true" else "false"
+  | wire => match wire.getObjVal? "tag" with | .ok (.str tag) => tag | _ => ""
+
+/-- How `useSearchParam` carries a value in the address: its LeanAPI query codec, else (a
+`deriving Domain` enum) its wire tag, the same text a published view's parameter uses. -/
+class SearchParam (A : Type) where
+  encode : A → Option String
+  decode : Option String → Except String A
+
+instance [codec : LeanApi.Core.QueryParam A] : SearchParam A := ⟨codec.encodeQuery, codec.decodeQuery⟩
+
+instance (priority := low) [Domain A] [Wire A] : SearchParam A where
+  encode value := some (wireTag value)
+  decode
+    | some text => (Wire.codec (α := A)).decode (.str text) |>.mapError (·.first.code)
+    | none => .error "request.missing_query_parameter"
+
 /-- Read a typed parameter from the current page. Duplicate and invalid values use the default.
     Updating one parameter preserves the others and replaces the current history entry by default. -/
-def useSearchParam [codec : LeanApi.Core.QueryParam A] (key : String) (fallback : A)
+def useSearchParam [codec : SearchParam A] (key : String) (fallback : A)
     (mode : NavMode := .replace) : Hook (A × (A → Action Unit)) := do
   let app ← useContext appContext "domain.search.app"
   let values := (Query.parse (Route.split app.location).2).toList.filterMap fun (name, value) =>
     if name == key then some value else none
   let decoded := match values with
-    | [] => codec.decodeQuery none
-    | [value] => codec.decodeQuery (some value)
+    | [] => codec.decode none
+    | [value] => codec.decode (some value)
     | _ => .error "query.duplicate_parameter"
-  pure (decoded.toOption.getD fallback, fun value => app.updateSearch key (codec.encodeQuery value) mode)
+  pure (decoded.toOption.getD fallback, fun value => app.updateSearch key (codec.encode value) mode)
 
 private def updateSearchLocation (location key : String) (value : Option String) : String :=
   let (path, search) := Route.split location
   let entries := (Query.parse search).filter (fun entry => entry.1 != key)
   let entries := match value with | some v => entries.push (key, v) | none => entries
+  if entries.isEmpty then path else path ++ "?" ++ Query.encode entries
+
+/-- Drop every listed key, then append the present ones in list order: a view's parameters keep
+its endpoint's order (`?hardware=B200&order=actualNs&dir=desc`); other keys keep their place. -/
+def updateSearchLocationAll (location : String) (changes : List (String × Option String)) : String :=
+  let (path, search) := Route.split location
+  let entries := (Query.parse search).filter (fun entry => !changes.any (·.1 == entry.1))
+  let entries := changes.foldl (fun entries (key, value) =>
+    match value with | some v => entries.push (key, v) | none => entries) entries
   if entries.isEmpty then path else path ++ "?" ++ Query.encode entries
 
 def queryAuthorityKey (actor : Option String) (generation : Nat) : String :=
@@ -385,7 +458,19 @@ private def loadResult (allowed isQuery : Bool) (input : Validation I) (cached p
       | some value => .ready value true
       | none => .initialLoading
 
-private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (opts : LoadOptions)
+/-- What a read failure says. `versionAhead` (`503 storage.version_ahead`) means stored data is
+newer than the server's code: retrying later can succeed. -/
+def loadFailureText (error : Contract.CallError E) : String :=
+  match Contract.CallFailure.ofCallError? error with
+  | some .versionAhead => "This data was saved by a newer version of the app. Try again in a moment."
+  | some .unauthenticated => "Sign in to see this."
+  | some .forbidden => "You do not have access to this."
+  | some .cancelled => "Loading was cancelled."
+  | _ => "Unable to load. Try again."
+
+/-- The shared read: scoped cache, previous data and refresh. Collect mode never fetches; it
+reads only what the server preloaded. -/
+def Internal.useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (opts : LoadOptions)
     (acrossInputs : Bool) (notifyFramework : Bool) : Hook (LoadState O E × Action Unit) := do
   let app ← useContext appContext "domain.load.app"
   let shell := app.resolvedShell
@@ -406,7 +491,7 @@ private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (o
     match input with
     | .error errors => pure (.error (.decode errors))
     | .ok value => ((shell.requestClient.map (fun factory => factory request)).getD shell.client).call contract value)
-    #[] (needsFetch enabled cached) "domain.load"
+    #[] (needsFetch enabled cached && app.collect.isNone) "domain.load"
   let last ← useState (none : Option (String × O)) "domain.load.last"
   let previous := retainPrevious opts previousKey last.value
   let phase := loadPhase resource.state
@@ -425,7 +510,7 @@ private def useLoadChecked (endpoint : Endpoint I E O) (input : Validation I) (o
     mounted app at the current authority and entity revisions. -/
 def useLoad (endpoint : Endpoint I E O) (input : I) (opts : LoadOptions := {}) :
     Hook (LoadState O E × Action Unit) :=
-  useLoadChecked endpoint (.ok input) opts true false
+  Internal.useLoadChecked endpoint (.ok input) opts true false
 
 /-- The derived read view with its existing route binding and loading/error presentation. -/
 def endpointLoad [HasRecord I] (endpoint : Endpoint I E O) (onError : E → Element)
@@ -437,13 +522,15 @@ def endpointLoad [HasRecord I] (endpoint : Endpoint I E O) (onError : E → Elem
       let app ← useContext appContext "domain.load.bindings"
       let wire := endpointBindings endpoint app.params
       let input := endpointInput contract.inputCodec wire
-      let (state, _) ← useLoadChecked endpoint input {} false true
+      let (state, _) ← Internal.useLoadChecked endpoint input {} false true
       let scope := wireKeyPart (queryAuthorityKey app.actor app.resolvedShell.generation) ++ wireKey wire
       pure <| match input, state with
         | .error _, _ => DOM.p { role := some "alert" } #[LeanReact.text "Invalid address."]
         | _, .ready value _ => keyed (Key.inSpace "domain-load-view" scope) (render value)
         | _, .failed (.domain error) _ => onError error
-        | _, .failed _ _ => DOM.p { role := some "alert" } #[LeanReact.text "Unable to load. Try again."]
+        | _, .failed error _ => DOM.p { role := some "alert" } #[LeanReact.text (match Contract.CallFailure.ofCallError? error with
+            | some .versionAhead => loadFailureText error
+            | _ => "Unable to load. Try again.")]
         | _, _ => DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text "Loading…"]
   element view ()
 
@@ -458,32 +545,52 @@ instance [Wire α] : RouteParameter α where
     | .ok value => some value
     | .error _ => none
 
-/-- What a page can be: an element, or a function of its path parameters, in path order. -/
+/-- What a page can be: an element, a hook body (`do let v ← useView …; pure …`), or a function
+of its path parameters, in path order. `build body path arguments`. -/
 class PageBody (P : Type) where
-  build : P → List String → Option Element
+  build : P → String → List String → Option Element
 
 instance : PageBody Element where
-  build page arguments := if arguments.isEmpty then some page else none
+  build page _ arguments := if arguments.isEmpty then some page else none
+
+/-- A hook body is its own component, `page:<path>` (one React type per path, so its hook state
+survives re-renders of the app). -/
+instance : PageBody (Hook Element) where
+  build body path arguments := if arguments.isEmpty then
+      some (element (Component.named ("stable:page:" ++ path) (LeanReact.component fun (_ : Unit) => body)) ())
+    else none
 
 instance [RouteParameter α] [PageBody P] : PageBody (α → P) where
-  build page arguments := match arguments with
+  build page path arguments := match arguments with
     | [] => none
-    | raw :: rest => (RouteParameter.parse raw).bind fun value => PageBody.build (page value) rest
+    | raw :: rest => (RouteParameter.parse raw).bind fun value => PageBody.build (page value) path rest
 
-/-- One page of an `App`: a path template (`/books/:book`) and how to build its element. -/
-structure PageRoute where
+/-- One page of an `App`: a path template (`/books/:book`), its SSR prefetch policy, and how to
+build its element from the matched `:name` parameters. -/
+structure Page where
   path : String
+  prefetch : Prefetch := .current
   build : List (String × String) → Option Element
 
-def PageRoute.of [PageBody P] (path : String) (page : P) : PageRoute :=
-  ⟨path, fun params => PageBody.build page (params.map (·.2))⟩
+/-- The former name of `Page`. -/
+abbrev PageRoute := Page
 
-infixr:60 " ==> " => PageRoute.of
+/-- `page "/kernels/:slug" body`: a page whose path parameters are `body`'s arguments, in path
+order. `(prefetch := .allTabs)` makes the SSR collect pass also read every `tabs` option. -/
+def page [PageBody P] (path : String) (body : P) (prefetch : Prefetch := .current) : Page :=
+  { path, prefetch, build := fun params => PageBody.build body path (params.map (·.2)) }
 
-/-- An application: its endpoints and its pages. -/
+@[deprecated page "use `page path body` (or `path ==> body`)" +typeChanged (since := "0.6.0")]
+def PageRoute.of [PageBody P] (path : String) (body : P) : Page := page path body
+
+/-- `path ==> body` is `page path body`. -/
+infixr:60 " ==> " => page
+
+/-- An application: its endpoints, its pages, and the gateway's sign-in path (`signInLink`). -/
 structure App where
   api : Api
-  pages : List PageRoute
+  pages : List Page
+  signInPath : String := "/sign-in"
 
 /-- `:name` segments of `template` against `path`, or `none` when they do not match. -/
 def matchRoute (template path : String) : Option (List (String × String)) := do
@@ -503,6 +610,8 @@ structure AppProps where
   /-- The signed-in profile, if any; a change remounts the page and drops its data. -/
   actor : Option String := none
   preloaded : List QueryCacheEntry := []
+  /-- Set only by a server's SSR collect pass (LR-3). -/
+  collect : Option CollectSink := none
 
 /-- Renders the first page whose path matches the location, under the app context, and a
 polite status region for notices. Installs itself as the mounted app. The client is fixed
@@ -541,6 +650,28 @@ def App.component (app : App) (client : Contract.Interpreter Action)
         match mode with
         | .replace => props.shell.replace next
         | .push => props.shell.navigate next
+    let updateSearchAll := fun changes mode => do
+      let changed ← location.modifyGet fun current =>
+        let next := updateSearchLocationAll current changes
+        (if next == current then none else some next, next)
+      if let some next := changed then
+        match mode with
+        | .replace => props.shell.replace next
+        | .push => props.shell.navigate next
+    -- Overlapping view parameters are a page bug; they are shown, never silently shared.
+    let claims ← useCell ((0 : Nat), ([] : List (Nat × List String))) "domain.app.search-claims"
+    let overlaps ← useState ([] : List String) "domain.app.search-overlaps"
+    let claimSearch : List String → Action (Action Unit) := fun keys => do
+      if keys.isEmpty then return pure ()
+      let (id, all) ← claims.modifyGet fun (next, current) =>
+        let current := current ++ [(next, keys)]
+        ((next, current), (next + 1, current))
+      overlaps.set (searchOverlaps (all.map (·.2)))
+      pure (do
+        let all ← claims.modifyGet fun (next, current) =>
+          let current := current.filter (·.1 != id)
+          (current, (next, current))
+        overlaps.set (searchOverlaps (all.map (·.2))))
     let updateReads := fun change => do
       let readers ← activeReads.modifyGet fun current => let next := change current; (next, next)
       props.shell.onReadEntities readers.eraseDups
@@ -572,17 +703,34 @@ def App.component (app : App) (client : Contract.Interpreter Action)
       | some (key, text) => if key == pageKey then text else ""
       | none => ""
     let matched := app.pages.findSome? fun page =>
-      (matchRoute page.path path).bind fun params => (page.build params).map (page.path, params, ·)
+      (matchRoute page.path path).bind fun params => (page.build params).map (page.path, page.prefetch, params, ·)
+    let overlapAlert := if overlaps.value.isEmpty then empty else
+      DOM.p { role := some "alert" } #[LeanReact.text ("Views share URL parameters: " ++ ", ".intercalate overlaps.value)]
     pure <| match matched with
-      | some (template, params, element) =>
+      | some (template, prefetch, params, element) =>
         fragment #[
           provide appContext { shell := some shell, transport := some transport, requestTransport, streamTransport,
                                actor := props.actor, params, commands := cache.value.commands,
                                entityVersions := cache.value.entityVersions, invalidateEntities,
                                location := props.location, updateSearch, queries := cache.value.queries,
-                               rememberQuery, forgetQuery, watchReads }
+                               rememberQuery, forgetQuery, watchReads, updateSearchAll, claimSearch,
+                               signInPath := app.signInPath, collect := props.collect, prefetch }
             (keyed (Key.inSpace "domain-page" (template ++ "|" ++ pageKey)) element),
+          overlapAlert,
           DOM.p { role := some "status", ariaLive := some "polite" } #[LeanReact.text status]]
       | none => DOM.p { role := some "alert" } #[LeanReact.text "Page not found."]
+
+/-- The sign-in URL that returns to `location`: `/sign-in?next=%2Fplayground%3Fhardware%3DB200`. -/
+def signInHref (signInPath location : String) : String :=
+  signInPath ++ "?" ++ Query.encode #[("next", location)]
+
+private def signInView : Component String :=
+  Component.named "LeanReact.Domain.SignInLink" <| LeanReact.component fun label => do
+    let app ← useContext appContext "domain.signIn.app"
+    pure (DOM.a { href := signInHref app.signInPath app.location } #[LeanReact.text label])
+
+/-- A link to the gateway's sign-in path (`App.signInPath`, `/sign-in` by default) that comes back
+to the current location (`?next=`). -/
+def signInLink (label : String) : Element := element signInView label
 
 end LeanReact.Domain

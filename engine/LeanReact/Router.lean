@@ -3,7 +3,13 @@ import LeanReact.DOM
 
 namespace LeanReact
 
-/-! URL helpers. Portable Lean cannot yet split strings (see the LeanJS scalar-slicing work), so these
+/-! Typed routing for screens and `Program` components.
+
+**Deprecated for app routing (v0.6):** an application's pages are `page path body` (or
+`path ==> body`) in an `App` (`LeanReact.Domain`), which routes, binds path parameters and keys
+page state itself. `useRouter`/`routerProvider` remain for non-`App` screens.
+
+URL helpers. Portable Lean cannot yet split strings (see the LeanJS scalar-slicing work), so these
 are host intrinsics in the browser (`engine/runtime/router.mjs`) with ordinary Lean reference bodies. -/
 
 namespace Route
@@ -123,7 +129,9 @@ def Router.ofState (codec : RouteCodec ρ) (notFound : ρ) (state : RouteState) 
   back := state.back
 }
 
-/-- Owns a history subscription. Prefer one `routerProvider` per application and `useRoute` below it. -/
+/-- Owns a history subscription. Prefer one `routerProvider` per application and `useRoute` below it.
+Deprecated for app routing: use `page`/`App` (`LeanReact.Domain`). -/
+@[deprecated "for app routing use `page path body` in an `App` (LeanReact.Domain); for other screens, `routerProvider` and `useRoute`" (since := "0.6.0")]
 def useRouter (codec : RouteCodec ρ) (notFound : ρ) (site : String := "") : Hook (Router ρ) := do
   pure <| Router.ofState codec notFound (← useLocation site)
 
@@ -133,7 +141,8 @@ def routeState : Context RouteState := createContext "LeanReact.RouteState" {
 structure RouterProps where
   children : Element
 
-/-- Provides the browser location to descendants; consumers pick their route type with `useRoute`. -/
+/-- Provides the browser location to descendants; consumers pick their route type with `useRoute`.
+Deprecated for app routing: an `App`'s pages are `page path body` (`LeanReact.Domain`). -/
 def routerProvider : Component RouterProps := Component.named "LeanReact.Router" <| component fun props => do
   let state ← useLocation "router"
   pure <| provide routeState state props.children
