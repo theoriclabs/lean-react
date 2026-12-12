@@ -36,13 +36,14 @@ inspection tool.
 
 The compiler and adapter contract is [LeanJS/ABI.md](../../engine/LeanJS/ABI.md).
 
-P04/P08 additions:
+## Hooks, arrays and integration
 
 - `Hooks.lean` checks fixed custom-hook sequencing and conditional children, and
   rejects inconsistent branches (including deferred invalid children), loops,
   recursion, unknown higher-order hooks and dynamic labels before JS emission.
 - Array range parity covers 75 array/start/stop combinations for `foldl` and
-  `filter`, with bigint bounds beyond 2^53. Direct `foldlM` remains a negative test.
+  `filter`, with bigint bounds beyond 2^53. `Corpus.lean` exercises `Array.foldlM` with early failure.
+  `Negative.lean` rejects `Array.foldlMUnsafe`.
 - The generator now emits `.d.ts`, `.d.mts`, and `.manifest.json` alongside ESM.
   The suite parses declarations with installed esbuild and checks their actual
   erased-slot/tagged-field ABI. The root `npm test` additionally runs the installed
@@ -58,13 +59,13 @@ P04/P08 additions:
 
 `HookInspect.lean` is an optional LCNF inspection probe for the actual Tickets
 components. `Integration.lean` is an optional smaller `writeModule` example;
-The `integration` runner mode runs the actual parent generator instead.
+the `integration` runner mode runs the Tickets generator.
 
-LR-14/P0 adds `Components.lean`, `GenerateComponents.lean`,
+The experimental component fixtures include `Components.lean`, `GenerateComponents.lean`,
 `ComponentsEmbedRejected.lean` and `components.test.mjs`. These test nested HTML,
 structural message mapping, captured event handlers, host-erased existential
 children, model/command pairs with continuations, generated JSON codec fallback,
 and a 64-square/deep view. Kernel rejection of the fully recursive indexed embed
-and LeanJS rejection of derived `FromJson` are explicit gates. All P0 artifacts
+and LeanJS rejection of derived `FromJson` are explicit gates. The component artifacts
 are regenerated in separate processes and compared byte for byte. The
-[design addendum](../../docs/COMPONENTS.md#p0-compiler-spike-lean-4350) records the decisions and limits.
+[component reference](../../docs/COMPONENTS.md#compiler-constraints) records the decisions and limits.

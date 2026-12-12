@@ -1,6 +1,8 @@
 # LeanReact intrinsic integration contract
 
-P03 provides `createRuntime(React)` in `react.mjs` and `createIntrinsicAdapter(runtime, abi)` in `intrinsics.mjs`. The latter describes the semantic bridge. The integrated LeanJS ABI implementation is [`engine/adapters/leanjs-react.mjs`](../adapters/leanjs-react.mjs), registered by the reusable [`LeanReact.Compiler`](../LeanReact/Compiler.lean) module. Applications supply their output-relative module path. Generated-component, browser, and native-browser tests verify it. Historical P03 handoff requirements below describe that boundary; [implemented scope](../../docs/IMPLEMENTED.md) records its current status.
+[LeanReact.Compiler](../LeanReact/Compiler.lean) registers the [LeanJS adapter](../adapters/leanjs-react.mjs) with the arities of the compiled declarations. Applications supply the module path relative to the generated ESM. The adapter uses `createRuntime(React)` from [react.mjs](react.mjs) and handles [LeanJS values](../LeanJS/ABI.md) directly.
+
+The standalone `createIntrinsicAdapter(runtime, abi)` in [intrinsics.mjs](intrinsics.mjs) supports other encodings. The `abi` and logical argument tables below describe that interface. Use the compiler registry for the complete set of LeanJS bindings.
 
 ## Immediate local cells
 
@@ -16,7 +18,7 @@ All methods are synchronous except work explicitly wrapped as an Action. The ada
 | --- | --- |
 | `call(fn, args)` | Apply an encoded Lean closure using the actual backend convention; keep captured values and higher-order arguments intact. |
 | `closure(arity, hostFn)` | Encode a host closure as a Lean callable. `hostFn` accepts ordinary positional arguments; its arguments/results otherwise retain backend values. |
-| `record(typeName, fields)` | Encode a record using the compiler's actual field layout. See the three field contracts below. |
+| `record(typeName, fields)` | Encode a record using the compiler's actual field layout. See the field contracts below. |
 | `string(value)` | Decode a Lean String to a JS string. |
 | `array(value)` | Decode a Lean Array to a JS array without serializing or recursively cloning its elements. |
 | `key(value)` | Decode `LeanReact.Key` to its string value, preserving its complete namespace. |
@@ -50,11 +52,11 @@ All methods are synchronous except work explicitly wrapped as an Action. The ada
 
 `keyDown` handlers return `Action KeyOutcome`. The adapter additionally requires `keyOutcome(encoded)`, decoding `LeanReact.KeyOutcome` to the host string `"preventDefault"` or `"continue"`; the runtime calls `preventDefault()` only for a **synchronous** `"preventDefault"` result and reports an asynchronous one through `onActionError`, because the browser default cannot be prevented after the event has dispatched. `mouseEnter`/`mouseLeave` receive `PressEvent` modifier payloads.
 
-This is a host protocol defined by P03; it is **not** a guess about the compiler's constructor encoding. Unknown variants should fail decoding.
+Reject unknown variants when decoding attributes.
 
 The integrated adapter (`leanjs-react.mjs`) maps the Lean `Attribute` constructors directly: `LeanReact.Attribute.keyDown` (fields `[handler]`) through `LeanReact.Attribute.style` (fields `[Array (String × String)]`), with `LeanReact.KeyEvent.mk` fields `[key, alt, ctrl, metaKey, shift, repeat]`, `LeanReact.FocusEvent.mk [value]`, `LeanReact.InputEvent.mk [value, isComposing]`, `LeanReact.PasteEvent.mk [text, Option html]`, `LeanReact.ScrollEvent.mk [scrollTop, scrollLeft]` and `LeanReact.KeyOutcome.continue | preventDefault`. DOM helpers such as `DOM.form`, `DOM.textarea`, `DOM.select` and `Props.attributes` are ordinary compiled Lean; only `LeanReact.node` crosses the boundary, so no arity changes were needed for the added surface.
 
-## Required intrinsic declarations
+## Standalone adapter declarations
 
 `Action`, `Hook`, `Element`, `Component`, and `Context` values crossing these functions are opaque host handles. Application props, state values, callback arguments, and slot parameters otherwise stay encoded Lean values. The compiler must not project fields from these opaque handles using its ordinary record representation. `State`, DOM props, Key, Dependency, and event records use ordinary backend records/constructors and the explicit codecs above.
 
@@ -81,15 +83,12 @@ The integrated adapter (`leanjs-react.mjs`) maps the Lean `Attribute` constructo
 | `LeanReact.useContext` | `context, site` | Hook reading the nearest matching provider or default. |
 | `LeanReact.provide` | `context, value, child` | Scoped React provider element. |
 | `LeanReact.provider` | `context` | Stable component consuming encoded ProviderProps. |
-| `LeanReact.foreign` | `name, foreignProps` | Host component with a typed imperative handle; see [Imperative handles](#imperative-handles). |
-| `LeanReact.useLocation` | `site` | Hook subscribing to the history; see [Router](#router). |
-| `LeanReact.Route.split/segments/nat?`, `LeanReact.Query.parse/encode` | `string` / `pairs` | URL helpers; see [Router](#router). |
 
-The source instances are `LeanReact.Action.instMonad` and `LeanReact.Hook.instMonad`. Ensure their generated dictionaries reference the intrinsic pure/bind functions, including derived Applicative/Functor methods. If compiler inlining occurs before intrinsic recognition, register the appropriate lowered definitions or prevent native reference code from being inlined across this boundary. Document the actual decision in the integrating adapter.
+The LeanJS adapter also binds `LeanReact.Action.catchError` to `actionCatch` with arity 3 (erased type, action, recovery function). It converts a host exception to `IO.Error.userError` before calling the recovery function.
 
 DOM helpers, props-to-attribute functions, Key constructors, application components, custom hooks, and ordinary domain functions should compile normally until reaching the listed boundaries. Default `site` arguments arrive as Lean strings (usually `""`); they are not optional arguments in the logical intrinsic handlers.
 
-`Action.ofIO`, `Action.runIO`, `Hook.ofRender`, `Hook.runRender`, `Hook.mark`, Context packing functions, Element's native renderer, and the `Reference` namespace are **native reference operations**. They are not browser capabilities. Source `Action.catchError` currently handles native `IO.Error`; it has no binding until the parent supplies an explicit error conversion. Portable services can return typed `Except` values inside Action. The host runtime separately exports `catchAction` for JavaScript errors.
+`Action.ofIO`, `Action.runIO`, `Hook.ofRender`, `Hook.runRender`, `Hook.mark`, Context packing functions, Element's native renderer, and the `Reference` namespace are **native reference operations**. They are not browser capabilities. Portable services can return typed `Except` values inside Action. The host runtime separately exports `catchAction` for JavaScript errors.
 
 ## Imperative handles
 
@@ -119,7 +118,7 @@ The runtime building block is `runtime.handleElement(Component, props, { onReady
 
 `engine/runtime/router.mjs` supplies `createRouterHooks(React, runtime, { history })`, `createBrowserHistory(window)` (`pathname + search`, `pushState`/`replaceState`/`back`, notifications for `popstate` and for its own pushes) and `createMemoryHistory(initial)` for tests and server rendering. The integrated adapter exports `router`; call `router.setHistory(createMemoryHistory('/path'))` before the first render to replace the lazily created browser history. `navigate` to the current location adds no entry.
 
-URL helpers are intrinsics because portable Lean has no string splitting yet; their Lean bodies are the reference: `LeanReact.Route.split` (`String → String × String`, arity 1, `Prod.mk [pathname, search]` without `?`/hash), `LeanReact.Route.segments` (`String → Array String`, non-empty percent-decoded parts), `LeanReact.Route.nat?` (`String → Option Nat`, decimal only), `LeanReact.Query.parse` (`String → Array (String × String)`, `URLSearchParams` order and decoding), `LeanReact.Query.encode` (`Array (String × String) → String`, `application/x-www-form-urlencoded`). `LeanReact.Route.join` is portable Lean.
+The browser adapter supplies these URL helpers. `LeanReact.Route.split` (`String → String × String`, arity 1, `Prod.mk [pathname, search]` without `?`/hash), `LeanReact.Route.segments` (`String → Array String`, non-empty percent-decoded parts), `LeanReact.Route.nat?` (`String → Option Nat`, decimal only), `LeanReact.Query.parse` (`String → Array (String × String)`, `URLSearchParams` order and decoding), `LeanReact.Query.encode` (`Array (String × String) → String`, `application/x-www-form-urlencoded`). `LeanReact.Route.join` is portable Lean. See [the source API](../LeanReact/API.md) for differences in native percent decoding.
 
 `LeanReact.Attribute.navigate` (fields `[action]`) maps to `runtime.onNavigate(action)`: an unmodified primary click on a same-origin anchor without a `target` prevents the browser navigation and runs the action; every other click keeps the default. The intrinsic adapter's attribute union gains `{ kind: "navigate", action }`.
 
@@ -133,34 +132,19 @@ Browser builds of published `.cursor` views reach two LeanDB functions that deco
 
 ## Identity, hooks, and lifecycle integration
 
-The compiler must preserve the distinction between a component definition and a render-function prop. Hoist or memoize stable component definitions and generic family instances; do not reconstruct their React function type on every render. `componentIdentity` cannot just be a declaration name if a factory can produce distinct captured render closures. New component definitions during render are diagnosed by the host runtime. Existing cached definitions and context providers can be reused during render.
+Hoist component definitions and generic specializations. The LeanJS adapter caches React types by descriptor, except for `Component.named` names beginning with `stable:`. Each such name identifies one React type and must be unique to that component.
 
-Context names must be globally unique, stable declaration names. The source/native environment and the intrinsic cache intentionally use those names as identity. Do not reuse one name at another type or with another default.
+Native context lookup and the standalone adapter use names. Give each context a unique, stable name and a consistent type and default. The LeanJS adapter keys contexts by descriptor. To share one across libraries, [import the same instance](../../docs/COMPOSABILITY.md#linking-libraries).
 
-There is no static hook-placement checker in P03. The runtime records primitive `{kind, site}` entries per component and compares them with the last committed trace. A wrapper can additionally pass `hookPlan` to `runtime.component(render, {name, hookPlan})`; `validateHookTrace` is separately exported. A parent/compiler wrapper may generate plans and file/line labels. Custom hooks compose into the calling component's trace; child elements get independent traces. Runtime `namedHook(name, work)` adds a scope prefix.
-
-Required compiler follow-up: analyze component/custom-hook control flow, label primitive sites, reject conditional/looped hooks unless all paths have the same provable sequence, and diagnose unknown higher-order Hook execution at the call site. State-bearing rows belong in child components. The dynamic trace catches observed count/kind/order changes and labeled same-kind swaps. It cannot prove all branches safe, see branches that never run, or distinguish swapped same-kind hooks without labels. Its optional plan is an interface for validation, not evidence that static analysis exists.
+[LeanJS checks hook sequences](../LeanJS/Hooks.lean) during compilation. The runtime also compares each component's primitive `{kind, site}` entries with its last committed trace. Custom hooks contribute to the caller's trace. Children start independent traces. Hosts may pass an explicit `hookPlan` to `runtime.component`. The LeanJS adapter does not automatically install generated plans. Runtime checks only see paths that execute.
 
 Actions execute only at host event/effect boundaries or explicit `runAction` calls. The runtime rejects attempts to execute an action during render or a state updater. State updater functions must remain pure because React may replay them. `State.read` returns the latest **committed** value in React; queued updates are applied by React, so chaining `modify` and `read` does not flush a render.
 
 Effects require fixed-length dependency arrays and cleanup Actions (`pureAction(unit)` for a no-op cleanup). Setup runs after commit; cleanup runs on dependency changes/unmount. Async setup is supported by the JS runtime: if it resolves after disposal, its cleanup runs immediately. This disposes acquired resources but does not itself cancel pending work or suppress stale application replies. Host services must provide cancellation/request ownership when needed. Async action/effect errors go to the configured `onActionError`; this callback is a host error handler, not a React ErrorBoundary.
 
-## Integration acceptance still owned by the parent
+## Forms and resource integration
 
-1. Implement the ABI object and intrinsic registration using `engine/LeanJS/ABI.md` and actual declaration metadata.
-2. Compile the checked Lean examples, rather than substituting handwritten JS components.
-3. Mount a generated counter and generic keyed list; verify captured callbacks/slots, state preservation, typed context, effect cleanup, and hook diagnostics through generated code.
-4. Provide explicit typed wrappers for any foreign React component or host service. `runtime.foreignElement` and `hostAction(execute, encode)` are host building blocks; P03 introduces no arbitrary-JS source escape hatch.
-
-The adapter test uses a deliberately test-only encoding and actual React mounting to exercise this protocol. It proves the codec boundary works, not that LeanJS uses that encoding.
-
-# P06: forms and resource integration
-
-P06 was implemented after reading `engine/LeanJS/ABI.md` (v0, pure LCNF with retained erased argument slots) and the current parent adapter. **Only `LeanReact.useResource` introduces a new required intrinsic.** `useForm`, parsers, drafts, field bindings, editor combinators, and form submission are ordinary Lean functions composing existing Hook/Action/useState intrinsics. No JavaScript copy of Tickets parsing or form validation is supplied.
-
-## Exact new intrinsic signature
-
-The following signature and constructor types were checked directly with Lean 4.33:
+`useForm`, parsers, drafts, field bindings, editor combinators and form submission compile as ordinary Lean. The resource scheduler crosses the host boundary through `LeanReact.useResource`.
 
 ```lean
 LeanReact.useResource {Value Error : Type}
@@ -190,20 +174,11 @@ createResourceIntrinsic(runtime, resources, abi)
 // -> logicalUseResource(encodedKey, encodedLoader, encodedDependencies, encodedBool, siteString)
 ```
 
-The parent can initialize the extension once beside its existing runtime and supply a full-slot wrapper:
-
-```js
-const resources = createResourceHooks(React, runtime);
-const resourceIntrinsic = createResourceIntrinsic(runtime, resources, resourceABI);
-export const useResource = (_Value, _Error, key, loader, dependencies, enabled, site) =>
-  resourceIntrinsic(key, loader, dependencies, enabled, site);
-```
-
-This code describes the parent's pending integration; no files in `adapters/` or `engine/LeanJS/` were changed. The only P03 runtime change is `runtime.primitiveHook(kind, site, execute)`, an explicit host-extension boundary. The resource extension uses one `{kind:"resource", site}` trace entry around its fixed internal React hook sequence. Native reference traces use the same entry.
+The LeanJS adapter implements the seven-slot wrapper directly. It maps requests to abort signals, decodes `Except` results and constructs the tagged resource records below. `runtime.primitiveHook` records a single `resource` entry for the internal React hook sequence.
 
 ## Resource host protocol and required codecs
 
-`resourceABI` is separate from P03's codec object. It requires these methods:
+The standalone `createResourceIntrinsic` helper takes a separate codec object with these methods.
 
 | Method | Contract |
 | --- | --- |
@@ -253,7 +228,7 @@ The current ABI omits constructor parameters from `fields`, while constructor *f
 | `LeanReact.ResourceState.failure` | 4 / `Value, Error` | `[encodedToken, encodedFailure]` |
 | `LeanReact.ResourceFailure.loader` | 2 / `Error` | `[encodedError]` |
 | `LeanReact.ResourceFailure.exception` | 2 / `Error` | `[messageString]` |
-| `LeanReact.ResourceFailure.call` | 2 / `Error` | `[encodedCallFailure]` (see below) |
+| `LeanReact.ResourceFailure.call` | 2 / `Error` | `[encodedCallFailure]` (see above) |
 
 Each is `{tag: fullyQualifiedConstructorName, fields: [...]}` as specified in engine/LeanJS/ABI.md. A nested Key uses `LeanReact.Key.mk` with `[string]`. `Except.ok` has `[encodedValue]`; `Except.error` has `[encodedError]`; both omit their constructor type parameters. Use the actual constructor metadata when integrating instead of applying a generic record-field guess.
 
@@ -282,7 +257,7 @@ A mounted resource starts loading after commit. Its key, enabled flag, and expli
 
 Each start increments a bigint generation per mounted hook instance. Replacement, disabling, and unmount invalidate the old generation, abort its host signal, and drain registered cleanup Actions once in reverse order. Late cleanup registration runs immediately. Old successes, typed failures, and rejected promises cannot publish into the new scope. Cleanup-triggered refresh is handled without overwriting or leaking the newer request. Cleanup failures go to `onCleanupError`, separately from the resource's typed load failures.
 
-Refresh is an `Action Unit` that **starts** the browser request; it is not a promise of its result. Use `state` on subsequent renders or `read` for the controller's current state. `Resource.read` can observe loading before React commits that snapshot; it differs intentionally from P03 `State.read`, which reads committed React state. Disabled or unmounted refresh is a no-op. Changing the key/dependencies clears the visible old result rather than displaying data from another scope.
+Refresh is an `Action Unit` that **starts** the browser request; it is not a promise of its result. Use `state` on subsequent renders or `read` for the controller's current state. `Resource.read` can observe loading before React commits that snapshot; it differs intentionally from `State.read`, which reads committed React state. Disabled or unmounted refresh is a no-op. Changing the key/dependencies clears the visible old result rather than displaying data from another scope.
 
 Native `useResource` queues startup until `Reference.Prepared.commit`, runs a sequential IO loader, supports explicit refresh, and owns cancellation/cleanup. It allocates a fresh controller on each reference invocation. It does not emulate browser scheduling, rerender persistence, or dependency comparisons. `ResourceTracker` separately makes reordered settlement and cancellation executable without pretending native IO ran concurrently. Exception strings are host-specific diagnostics, not a cross-host canonical wire value.
 

@@ -29,30 +29,34 @@ await build({
 await copyFile(resolve(root, 'examples/blog/style.css'), resolve(output, 'assets/style.css'));
 await copyFile(resolve(root, 'examples/web/favicon.svg'), resolve(output, 'assets/favicon.svg'));
 
-const post = await readFile(resolve(root, 'docs/blog/introduction_post.md'), 'utf8');
-const snippets = [...post.matchAll(/^```lean\n([\s\S]*?)\n```/gm)].map(match => match[1]);
 const demoSource = await readFile(resolve(root, 'examples/lean/Examples/Blog.lean'), 'utf8');
+function excerpt(start, end) {
+  const from = demoSource.indexOf(start);
+  const to = demoSource.indexOf(end, from);
+  if (from < 0 || to <= from) throw new Error(`Missing Blog.lean excerpt from ${start} to ${end}`);
+  return demoSource.slice(from, to).trim();
+}
 const pages = [
   { id: 'counter', name: 'Counter', title: 'A little Lean. A real button.',
     description: 'Click the button. Each click updates state in a Lean component, rendered by React.',
     note: 'Try a few clicks. Reload the page to start again.',
-    after: 'The button is the Counter component from the post. Its click handler adds one to the current count.',
-    image: 'counter', source: snippets[0] },
+    after: 'The click handler adds one to the current count.',
+    image: 'counter', source: excerpt('structure CounterProps', 'def CounterDemo') },
   { id: 'states', name: 'Loading states', title: 'Every state gets a place.',
     description: 'Choose a state to see what the ticket list shows. Try Empty and Failure: they tell two different stories.',
     note: 'These controls select example states. They do not make network requests.',
     after: 'Empty is a successful request with no tickets. Failure means we could not load them. The same match handles both.',
-    image: 'resource-states', source: snippets[1] },
+    image: 'resource-states', source: excerpt('def ticketList', 'def requestToken') },
   { id: 'editors', name: 'Swap editors', title: 'Change the input. Keep the draft.',
     description: 'Edit the title, then switch to a textarea. The text you typed stays with the parent component.',
     note: 'Both inputs accept an Editor String binding.',
     after: 'TitleField keeps the draft. The editor prop chooses how to display it. Switching the prop keeps the same parent mounted.',
-    image: 'editors', source: snippets[2] },
+    image: 'editors', source: excerpt('def TitleInput', 'def EditorDemo') },
   { id: 'forms', name: 'Form validation', title: 'Let people finish typing.',
     description: 'Clear the title and try to save. Then type a new title and save again.',
     note: 'This is a local demo. Nothing is sent to a server.',
     after: 'The form keeps invalid text while you edit. The save callback runs only after the title passes validation.',
-    image: 'draft-validation', source: demoSource.slice(demoSource.indexOf('def FormDemo'), demoSource.indexOf('\nend Examples.Blog')).trim() },
+    image: 'draft-validation', source: excerpt('def FormDemo', 'end Examples.Blog') },
 ];
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const highlight = source => escape(source)
@@ -74,7 +78,7 @@ for (const [index, page] of pages.entries()) {
 <p class="eyebrow">Example ${String(index + 1).padStart(2, '0')} / Try it</p>
 <h1>${page.title}</h1><p class="lede">${page.description}</p>
 <div class="stage"><section class="panel" aria-label="Live example"><div class="panel-bar"><span>Live component</span><span class="badge">LEAN + REACT</span></div><div class="live-body"><div id="demo" data-demo="${page.id}"></div><noscript>Enable JavaScript to try this example. The Lean source is shown alongside it.</noscript></div><p class="live-note">${page.note}</p></section>
-<section class="panel source" aria-label="Lean source"><div class="panel-bar"><span>${page.id === 'forms' ? 'FormDemo' : 'From the blog post'}</span><span class="badge">.lean</span></div><pre><code>${highlight(page.source)}</code></pre></section></div>
+<section class="panel source" aria-label="Lean source"><div class="panel-bar"><span>Blog.lean</span><span class="badge">.lean</span></div><pre><code>${highlight(page.source)}</code></pre></section></div>
 <p class="after">${page.after}</p><nav class="next" aria-label="More examples"><a href="index.html">← All examples</a><a href="${next.id}.html">Next: ${next.name} →</a></nav>`));
 }
 await writeFile(resolve(output, 'index.html'), document('Try the examples', 'Four small, interactive examples from the LeanReact introduction.', 'index', `

@@ -42,7 +42,7 @@ ordinary constructor values, with no one-field unboxing. For example:
 { tag: "PUnit.unit", fields: [] }   // `Unit.unit` is a definition reducing to this constructor
 ```
 
-`Bool` is **not** a JS boolean. In Lean 4.35, `Decidable` retains a `Bool` field
+`Bool` is **not** a JS boolean. `Decidable` retains a `Bool` field
 and an erased proof field; a false decision uses `Bool.false` in the first field.
 `Nat.zero/succ` and `Int.ofNat/negSucc` construct and match bigint values.
 `Array.mk` converts a tagged list into a JS array. The string-list bridge retains
@@ -199,13 +199,10 @@ operations, byte/string-position operations (`String.Pos`, `String.Slice`,
 reflection and unsupported recursors/quotients are not admitted. Raw String
 construction and raw matches or projections on String/Array are rejected; use
 supported operations instead.
-Supported dependent surface (LR-10 / LR-11): proof fields and proof arguments erase to
-`null`; subtypes `{ n : Nat // p }` and `Fin n` are the underlying `Nat`;
-parameterized structures (`Range n`) are ordinary records plus an erased
-parameter; `DecidablePred` is a boolean function; `Decidable` from a boolean
-check (`Normal.check` / `Normal.check_iff`) compiles to that boolean;
-∀-quantified proof fields over array indices (`Chain.dense` / `Chain.linked`)
-erase like any other proof; `h ▸ x` / `Eq.mp` on data lower to identity.
+Proof fields and proof arguments erase to `null`. A `Subtype` or `Fin` value retains
+its constructor tag and `[value, null]` fields. `Decidable` retains its tagged
+`Bool` and an erased proof slot. The compiler also supports parameterized
+records, quantified proof fields over array indices and identity casts on data.
 Advanced dependent eliminations beyond Lean's successful
 pure-LCNF lowering are not claimed. `tests/compiler/ProofFields.lean` is the
 fixture. No async scheduler, general trampoline, mutual tail-call
@@ -225,7 +222,7 @@ Supply a named intrinsic adapter or move this dependency outside portable code.
 ## Scalar-indexed strings and iterative List/Array builtins
 
 Core `String.take`/`String.drop`/`String.extract` and `Substring` work on byte
-positions and, in Lean 4.33, return `String.Slice`, a record of byte positions.
+positions and slices.
 That representation is outside this ABI, so those names are **not** lowered.
 `engine/LeanJS/Portable.lean` defines scalar-indexed functions whose Lean bodies
 are the obvious `String.toList` definitions (the native reference); the compiler
@@ -339,12 +336,12 @@ a `Nat` countdown, a join-point shape and a `where` local to loops, runs them on
 
 ## Checks and integration notes
 
-Run `npm run test:compiler`. The Lean harness builds only owned compiler/test modules
+Run `npm run test:compiler`. The Lean harness builds `leanapi/LeanContract.Generate` with Lake, compiles local modules
 under `tests/compiler/.build`, executes generation, checks deterministic output,
 checks rejection diagnostics, runs native Lean to produce canonical JSON, then
 runs Node syntax checks and parity tests. It explicitly puts its private build
 path first, so a concurrent parent `lake build` cannot select stale compiler
-artifacts. No package installation, network, or root edits are needed.
+artifacts. Install the npm dependencies before running the suite.
 
 `Runtime.js` is embedded with `include_str`. The root Lake configuration tracks
 it using an `input_file` target and the LeanJS library's `needs` field; module
@@ -352,7 +349,7 @@ traces include the runtime file. The focused test runner also recompiles
 unconditionally. Downstream packages embedding a changed runtime must retain
 that dependency. No additional packages are needed.
 
-## P04/P08: array ranges, static Hook validation, and declarations
+## Array ranges, static Hook validation, and declarations
 
 Top-level initialization and the compiled-library import API are documented in the
 [composition guide](../../docs/COMPOSABILITY.md). Generated manifests and TypeScript
@@ -380,7 +377,7 @@ pure-LCNF Hook program, before emission. No React module is imported by LeanJS.
 The default configuration recognizes the **names** of LeanReact's Hook/Component
 API, `Hook.pure/bind/map`, component construction/naming, and state/effect/context
 primitives. Each primitive has a checked arity, kind and site-argument index.
-For a new trusted primitive, extend the explicit configuration:
+`LeanReact.Compiler.options` extends this set with resources, cells, routing and checked view inputs. The resource entry alone looks like this.
 
 ```lean
 let hooks : LeanJS.HookConfig := {
@@ -446,7 +443,7 @@ The ESM `__leanjs.hookPlans` field contains records of the form:
 ]}
 ```
 
-P08 adds these entry points:
+The compiler exposes these entry points.
 
 ```lean
 LeanJS.compileArtifacts (exports : Array Lean.Name)
@@ -483,8 +480,7 @@ pass `lake build` and fail later in `writeModule`. The same check runs during el
 ```
 
 Each compiles the declarations as `writeModule` would and writes nothing. A non-portable
-dependency is an elaboration error with the dependency path (`Dependency path: … ->
-Char.toUpper -> UInt32.decLe`), so `lake build` fails. Non-tail recursion notes are reported
+dependency is an elaboration error with the dependency path (`Dependency path: Rejected.root -> Rejected.middle -> Rejected.nativeOnly`), so `lake build` fails. Non-tail recursion notes are reported
 at the same place, and `set_option leanjs.recursion.error true` makes them errors.
 
 Declarations use string-literal ESM export names, exact retained argument slots
@@ -506,9 +502,8 @@ ABI, not every possible dynamic over-application of an unknown generic result.
 ESM, declarations and manifests are checked for deterministic generation both
 within one Lean environment and across processes. Declaration syntax is checked
 with the installed esbuild TypeScript parser, with assertions for retained slots,
-tagged fields and opaque results. A TypeScript `tsc` semantic check has **not**
-been run: this environment has no installed TypeScript compiler, and no dependency
-was downloaded. Consumers need a TypeScript version supporting string-literal ESM
+tagged fields and opaque results. The regular `npm test` suite also runs `tsc --noEmit`
+against the [TypeScript consumer](../../examples/consumer/typescript.tsx). Consumers need a TypeScript version supporting string-literal ESM
 export names and variadic tuple types.
 
 Run the focused suite with `npm run test:compiler`, then the live example

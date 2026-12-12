@@ -9,7 +9,9 @@ import { run, capture } from './process.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 // Discover maintained docs instead of naming deleted application guides.
 const documents = ['README.md', 'SKILL.md', 'engine/README.md', 'examples/README.md',
-  'engine/LeanReact/API.md', 'engine/runtime/README.md',
+  'engine/LeanReact/API.md', 'engine/LeanJS/ABI.md', 'engine/runtime/README.md',
+  'engine/runtime/INTRINSICS.md', 'adapters/server/README.md', 'tests/compiler/README.md',
+  'docs/blog/introduction_post.md', 'docs/blog/demos/README.md',
   ...(await readdir(resolve(root, 'docs'))).filter(name => name.endsWith('.md')).map(name => 'docs/' + name),
   'docs/whatbugs_can_we_prevent/checkout_state_explosion.md'];
 // `<!-- lean-check: name -->` snippets must compile.
@@ -80,7 +82,7 @@ assert.equal(lock.version, pkg.version); assert.equal(lock.packages[''].version,
 assert.equal(pkg.license, 'MIT'); assert.equal(lock.packages[''].license, pkg.license);
 assert.match(await readFile(resolve(root, 'lakefile.toml'), 'utf8'), /^name = "leanreact"$/m);
 
-await run('lake', ['build', 'LeanReact', 'LeanReact.Domain', 'Examples'], { cwd: root });
+await run('lake', ['build', 'LeanReact', 'LeanReact.Domain', 'Examples', 'Examples.Blog'], { cwd: root });
 await mkdir(resolve(root, '.lake'), { recursive: true });
 const out = await mkdtemp(resolve(root, '.lake/docs-check-'));
 for (const [name, source] of examples) {
@@ -97,4 +99,4 @@ for (const [name, { source, needle }] of rejections) {
   if (needle) assert.ok(output.includes(needle), `${name}: rejected, but the output lacks "${needle}":\n${output}`);
   console.log(`PASS (rejected): ${name}`);
 }
-console.log(`${examples.size} Lean documentation examples passed and ${rejections.size} documented rejections failed as claimed; compatible library/package names retained. Fixtures: ${out}`);
+console.log(`${examples.size} Lean documentation examples passed and ${rejections.size} expected rejection(s) verified. Fixtures: ${out}`);

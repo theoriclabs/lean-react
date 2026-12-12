@@ -7,10 +7,9 @@ namespace LeanReact
 
 **Deprecated for app routing (v0.6):** an application's pages are `page path body` (or
 `path ==> body`) in an `App` (`LeanReact.Domain`), which routes, binds path parameters and keys
-page state itself. `useRouter`/`routerProvider` remain for non-`App` screens.
+page state itself. Use `routerProvider`/`useRoute` for non-`App` screens. `useRouter` is deprecated.
 
-URL helpers. Portable Lean cannot yet split strings (see the LeanJS scalar-slicing work), so these
-are host intrinsics in the browser (`engine/runtime/router.mjs`) with ordinary Lean reference bodies. -/
+URL helpers run as host intrinsics in the browser (`engine/runtime/router.mjs`) with ordinary Lean reference bodies. -/
 
 namespace Route
 
@@ -24,7 +23,7 @@ def split (location : String) : String × String :=
   | [path] => (path, "")
   | path :: rest => (path, String.intercalate "?" rest)
 
-/-- Non-empty, percent-decoded path segments: `"/tickets/42/"` → `#["tickets", "42"]`. -/
+/-- Non-empty segments (percent-decoded only by the browser adapter): `"/tickets/42/"` → `#["tickets", "42"]`. -/
 def segments (path : String) : Array String :=
   ((split path).1.splitOn "/").filter (· ≠ "") |>.toArray
 

@@ -37,8 +37,7 @@ def intrinsics (moduleName : String) : Array LeanJS.Intrinsic := #[
   bridge moduleName `LeanReact.provide "provide" 4,
   -- LR-03 imperative handles: `foreign {P H} name props`; the host resolves `name` through `registerForeign`.
   bridge moduleName `LeanReact.foreign "foreign" 4,
-  -- LR-06 router: the history hook, its context's erased native TypeName dictionary, and URL helpers that
-  -- portable Lean cannot express yet (no string splitting).
+  -- History, the erased native TypeName dictionary and browser URL helpers.
   bridge moduleName `LeanReact.useLocation "useLocation" 1,
   bridge moduleName `LeanReact.instTypeNameRouteState "erased" 0,
   bridge moduleName `LeanReact.Route.split "routeSplit" 1,

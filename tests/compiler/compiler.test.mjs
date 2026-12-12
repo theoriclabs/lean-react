@@ -182,7 +182,7 @@ test('export and constructor metadata describe the adapter boundary', () => {
   assert.equal(manifestOf('generated').constructors.find(d => d.name === 'Corpus.Status.active').fields,2);
 });
 
-test('primitive decisions retain the Lean 4.35 Bool and proof slots across calls', () => {
+test('primitive decisions retain the tagged Bool and proof slots across calls', () => {
   for (const [right, expected] of [[3n, true], [4n, false]]) {
     const value = decisions['Corpus.equalityDecision'](3n, right);
     const encoded = ctor('Decidable.intro', [ctor(expected ? 'Bool.true' : 'Bool.false'), null]);

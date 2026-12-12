@@ -8,16 +8,18 @@
 <p class="eyebrow">Example 03 / Try it</p>
 <h1>Change the input. Keep the draft.</h1><p class="lede">Edit the title, then switch to a textarea. The text you typed stays with the parent component.</p>
 <div class="stage"><section class="panel" aria-label="Live example"><div class="panel-bar"><span>Live component</span><span class="badge">LEAN + REACT</span></div><div class="live-body"><div id="demo" data-demo="editors"></div><noscript>Enable JavaScript to try this example. The Lean source is shown alongside it.</noscript></div><p class="live-note">Both inputs accept an Editor String binding.</p></section>
-<section class="panel source" aria-label="Lean source"><div class="panel-bar"><span>From the blog post</span><span class="badge">.lean</span></div><pre><code><span class="kw">import</span> LeanReact
-<span class="kw">import</span> LeanReact.Forms
-<span class="kw">open</span> LeanReact
-
-<span class="kw">def</span> TitleInput : Editor String := component <span class="kw">fun</span> field =&gt;
+<section class="panel source" aria-label="Lean source"><div class="panel-bar"><span>Blog.lean</span><span class="badge">.lean</span></div><pre><code><span class="kw">def</span> TitleInput : Editor String := component <span class="kw">fun</span> field =&gt;
   <span class="kw">pure</span> &lt;| DOM.input {
     value := some field.value
     ariaLabel := some <span class="str">&quot;Ticket title&quot;</span>
     onChange := some (<span class="kw">fun</span> event =&gt; field.set event.value)
   }
+
+<span class="kw">def</span> TitleTextarea : Editor String := component <span class="kw">fun</span> field =&gt;
+  <span class="kw">pure</span> &lt;| node <span class="str">&quot;textarea&quot;</span> #[
+    .string <span class="str">&quot;aria-label&quot;</span> <span class="str">&quot;Ticket title&quot;</span>, .string <span class="str">&quot;value&quot;</span> field.value,
+    .change (<span class="kw">fun</span> event =&gt; field.set event.value)
+  ] #[]
 
 <span class="kw">structure</span> TitleFieldProps <span class="kw">where</span>
   editor : Editor String := TitleInput

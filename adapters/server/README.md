@@ -23,8 +23,8 @@ takes `(gateway := { claimHeaders := … })`, with its secret from
 
 ## SSR collect mode
 
-A page's data comes from the page itself. For each HTML request the server
-renders the page once with `AppProps.collect` set: `useView` records each
+`Shell.collect` defaults to `true`. For an `App` with published reads, the server
+starts by rendering the page with `AppProps.collect` set. `useView` records each
 `(operation, input)` it reads, and under `page path body (prefetch := .allTabs)`
 `tabs` records every option's input too. The server answers each read through
 the api's own published GET route, in process, with the page request's
@@ -32,8 +32,8 @@ credentials (session cookie, bearer token or gateway headers). It builds the
 same request target the generated browser client sends, and keeps each
 `{"ok": v}` reply as the browser cache entry for that input. Reads that depend
 on loaded data are found by the next render, up to `Shell.collectPasses` (3).
-The final reference render and the browser's hydration start from the same
-entries, so a page needs no hand-written preloads and makes no request on load.
+The browser starts with those entries and skips the initial fetch for each
+successful preload. Failed or undiscovered reads can still trigger requests.
 
 Because each read is the HTTP read, an `.ownerOnly` view shows its owner's row
 and reads as `none` for anyone else, on SQLite and on PostgreSQL. A failed read
@@ -56,8 +56,9 @@ response, so a conditional request still runs collect mode. On SQLite the hosts
 supply entity revisions (`sqliteRevisions`) when the app does not, so a
 `.public` view answers with the same validators on SQLite as on PostgreSQL.
 
-`Shell.renderHtml` enables reference rendering for pages whose initial browser
-markup matches their native render.
+`Shell.renderHtml` defaults to `false`. The browser mounts the page with the
+collected data. Set it to `true` to include reference-rendered HTML and hydrate
+it in the browser. Enable this only when both renders produce matching markup.
 
 ## Browser bundle
 

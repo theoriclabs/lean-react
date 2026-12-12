@@ -1,5 +1,7 @@
 # LeanReact: Expressing Composable and Correct React Components in Lean
 
+> This post introduced LeanReact 0.1. See the [current guide](../LEANREACT.md) and [interactive demos](demos/index.html) for the maintained examples.
+
 The intention of LeanReact is to be able to specify composable and correct React components in Lean. We talked about [why Lean types are great in the Lean DB post](https://theoric.com/blog/leandb_a_strongly_typed_sql_frontend/). The same types are also great for expressing frontend components. Today, I want to introduce LeanReact 0.1 and show you its power with some examples.
 
 LeanReact makes it easier to express composable and correct React Components.
@@ -130,7 +132,7 @@ The two versions are the same length and the same shape. The contrast is in what
 | Where the draft lives | In `TitleField`, because you lifted it. Put it in the editor instead and swapping editors loses the text. | An `Editor` receives a binding; it has no slot for its own draft. The parent owns it by construction. |
 | Updating from the previous value | `setDraft(d => d + "!")` | `field.modify (· ++ "!")`, plus `field.focus` for editing one field of a record while keeping its siblings. |
 
-Pass a number editor where a text editor is expected and both compilers complain. That part is even. What LeanReact adds is one contract for every editor, so the swap in the screenshot below needs no glue.
+Pass a number editor where a text editor is expected and both compilers complain. That part is even. What LeanReact adds is one contract for every editor, as shown in the [editor demo](demos/editors.html).
 
 
 ## Try it

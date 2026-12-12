@@ -2,7 +2,7 @@
 
 [LeanReact](LEANREACT.md) · [Implemented scope](IMPLEMENTED.md) · [Declarative components (experimental)](COMPONENTS.md)
 
-LeanReact has one way to write an app. Use hooks (`component fun … => do`) over `LeanReact.Domain`. This page states that rule, the `useDraft` hook for workbenches, the frozen contract every leaf widget in `LeanReact.Widgets` follows, and declarative pages over published views. It implements LR-1 (THE-290) and LR-2 (THE-291) of the DDD v2 golden spec (§2.3 and §4.3, signed off 2026-11-30).
+Write applications with hook components (`component fun … => do`) over `LeanReact.Domain`. This guide covers page routing, published views, editable drafts and the widget contract.
 
 ## The rule
 
@@ -12,17 +12,17 @@ LeanReact has one way to write an app. Use hooks (`component fun … => do`) ove
 | Components | Hooks: `Component.named "stable:…" <| component fun props => do …` | `LeanReact.Program.{Component,Host,Testing,Props}` is **experimental**. `LeanReact.Domain` does not import it (`tests/domain/Canonical.lean` checks this). It stays tested, but new features land on the hook path. |
 | Workbench drafts | `useDraft` | `LeanReact.Forms.useForm` used directly is **internal** |
 | Endpoint forms | `form`, `call`, `load` | — |
-| Pages, routing | `page path body` (or `path ==> body`) in an `App` | `Router.useRouter` is `@[deprecated]`; `routerProvider`/`useRoute` stay for screens outside an `App`, not for app routing. `PageRoute`/`PageRoute.of` are the former names of `Page`/`page`. |
+| Pages, routing | `page path body` (or `path ==> body`) in an `App` | `useRouter` is `@[deprecated]`; `routerProvider`/`useRoute` stay for screens outside an `App`, not for app routing. `PageRoute`/`PageRoute.of` are the former names of `Page`/`page`. |
 | View reads | `useView` with `viewSection` / `viewOne` | `useLoad` stays for queries that are not views |
 | Sorting | `sortControl view` in `ViewTableProps.sorting` | `ViewTableProps.sort`/`onSort` are `@[deprecated]` |
 | Filters | `tabs`, `filterBar` with `facet` | `facetTabs`/`facetSelect` stay as primitives |
 | Commands | `useCommand endpoint`: the progress type and codec are the endpoint's | `useCommandWithProgress` is `@[deprecated]` |
-| SSR data | Collect mode (`AppProps.collect`, `LeanReact.Domain.Collect`) | Hand-written preloads (`PagePreloads`, `preloadQuery`, `runPreloads`) move to collect mode in LR-3 |
+| SSR data | Collect mode (`AppProps.collect`, `LeanReact.Domain.Collect`) | The [server adapter](../adapters/server/README.md#ssr-collect-mode) collects view reads automatically. Hand-written preloads remain internal. |
 | Workbench widgets | `codeEditor`, `manifestEditor`, `metricStrip`, `stallBreakdownChart`, `hotspotTraceTable`, `splitPane` | Frozen contract ([below](#the-frozen-leaf-widget-contract)) |
 | Lower layers | Reached through `LeanReact.Domain` | **Internal:** `Core`, `Cell`, `Style`, `DOM`, `SVG`, `Virtual`, `Handle`, `Resources`, `Forms`, and `Program/{Effects,Cmd,KeyedTable,Elements,Html,Attr}` are dependencies of the canonical path, not authoring surfaces. Components still call their functions (`DOM.div`, `text`, `useState`, `useCell`); app modules import `LeanReact.Domain`, not these modules. |
 | Tooling | `LeanReact.Reference` (the SSR renderer), `LeanReact.Compiler`, `engine/LeanJS/*` | — |
 
-[Declarative pages](#declarative-pages-over-published-views) are LR-2. Serving them with collect-mode SSR on PostgreSQL and the gateway is LR-3.
+The [server adapter](../adapters/server/README.md) serves these pages on SQLite and PostgreSQL with support for gateway authentication.
 
 ### Why hooks
 
@@ -208,7 +208,7 @@ end DocsShops
 
 **Commands.** `useCommand api.F` has the progress type `api.F.Progress`: the `ExternalCap`'s `Progress`, or `Unit`. When the endpoint has a progress codec, a run streams its frames into `.running (some stage) previous`; `cancel` aborts the request. `render stage` shows a stage through the endpoint's own codec, so `(stage.map render).getD empty` needs no instance for the capability's type.
 
-**SSR collect mode.** A server renders the page once with `AppProps.collect` set and commits that render's effects (`LeanReact.Domain.Collect.pass`). `useView` records `(operation, input)`; under `prefetch := .allTabs`, `tabs` also records every option's input with the cursor reset. Loads never fetch in collect mode. `Collect.preload` repeats the pass with the new reads preloaded, at most 3 times, so reads that depend on loaded data are found too.
+**SSR collect mode.** A server renders the page once with `AppProps.collect` set and commits that render's effects (`LeanReact.Domain.Collect.pass`). `useView` records `(operation, input)`; under `prefetch := .allTabs`, `tabs` also records every option's input with the cursor reset. Loads never fetch in collect mode. `Collect.preload` repeats the pass with the new reads preloaded, until no new read appears or the pass limit is reached (3 by default, configurable with `Shell.collectPasses`), so reads that depend on loaded data are found too.
 
 **Where it is pinned.** `tests/domain/golden/spec/` holds the golden spec's `spec/` modules; `Pages/FrontPage.lean` and `Pages/Playground.lean` compile as written (with `import LeanReact.Domain` added and their record continuations re-indented for Lean 4.36). `tests/domain/Declarative.lean` mounts them over seeded in-memory evidence and checks URL binding, cursor reset, collect mode, sections, failures, sign-in and drafts on the reference renderer. `tests/domain/declarative.test.mjs` runs the LeanJS build of the same app in jsdom over the generated client. `tests/browser/declarative.spec.mjs` runs it in Chromium against a server that answers with real view outputs and streams `SimulateKernel`: tabs, sorting, facets, paging, `useDraft`, progress and cancel, the sign-in and terms gates, and the Playground's widgets (`npm run test:browser`).
 
@@ -229,7 +229,7 @@ Two limits of these checks:
 - A `useCommand` status match is ordinary Lean. A missing variant fails exhaustiveness, but `| _ =>` over the domain error compiles; unlike `form`/`call`/`load`, there is no syntactic anti-wildcard check. Write one branch per variant, as the golden spec's `simErrorText` does.
 - `#leanreact_check` finds a conditional hook in a page body when it checks the body itself (a `Hook Element`) or a `Component`. Checking the `Page` value or `App.component` does not reach page bodies, so name a page's body and check that.
 
-**Portability notes.** Browser builds of published views reach three LeanDB/core functions that work on UTF-8 bytes. LeanJS substitutes core `String.utf8ByteSize` and `String.contains` with a `String` pattern, and the adapter implements LeanDB's `SqlParam.validationError` and its legacy `v1.` cursor text decoder (`engine/runtime/INTRINSICS.md`).
+**Portability notes.** Browser builds of published views reach LeanDB and core functions that work on UTF-8 bytes. LeanJS substitutes core `String.utf8ByteSize` and `String.contains` with a `String` pattern, and the adapter implements LeanDB's `SqlParam.validationError` and its legacy `v1.` cursor text decoder (`engine/runtime/INTRINSICS.md`).
 
 ## The frozen leaf-widget contract
 

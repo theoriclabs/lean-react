@@ -30,7 +30,7 @@ Open `http://localhost:4173`. Try the live counter, then the workspace, collecti
 
 The default examples use browser memory. You can supply your own service record or HTTP transport when connecting a backend.
 
-The application has three relevant boundaries:
+These are the main building blocks.
 
 | Value or module | Responsibility |
 | --- | --- |
@@ -44,7 +44,7 @@ Engine code lives in `engine/`. Application examples live in `examples/`. Applic
 
 ## Build your first form
 
-This tutorial adds a separate page without replacing the showcase. Stop its development server first if it is using port 4173. The five files below are complete files to create; they are not preinstalled application modules.
+This standalone example teaches the lower-level `useForm` and `DraftParser` APIs. For application pages, [use `form` for endpoints and `useDraft` for workbench edits](CANONICAL_UI.md#the-rule). Stop its development server first if it is using port 4173. The five files below are complete files to create; they are not preinstalled application modules.
 
 ### Define the shared domain
 
@@ -292,7 +292,7 @@ See the complete [library generator](../examples/lean/Examples/GenerateComposabi
 
 The native `Context` reference implementation uses `TypeName`. For a value type declared with `deriving TypeName`, the current browser build still needs an erased intrinsic for that instance. This is the actual registration used by the example:
 
-<!-- recipe: context-options -->
+<!-- lean-check: context-options -->
 ```lean
 import Examples.ReactCompiler
 import Examples.Libraries.App
@@ -330,9 +330,11 @@ Keep domain failures as typed `Except` values. Transport failures arrive as `Res
 
 ### Route between screens
 
-Define a route type and a `RouteCodec`, mount one `routerProvider`, and read the route where a screen needs it:
+In an `App`, register routes with `page path body` or `path ==> body`. See [declarative pages](CANONICAL_UI.md#declarative-pages-over-published-views) for path parameters, filters and view loading.
 
-<!-- recipe: typed-routes -->
+For standalone screens outside an `App`, define a `RouteCodec`, mount one `routerProvider`, and read the route with `useRoute`.
+
+<!-- lean-check: typed-routes -->
 ```lean
 import LeanReact
 open LeanReact
@@ -364,7 +366,7 @@ def Detail : Component Nat := component fun id => do
 
 Use an ordinary stylesheet and `className`:
 
-<!-- recipe: styled-element -->
+<!-- lean-check: styled-element -->
 ```lean
 import LeanReact
 open LeanReact
@@ -396,9 +398,9 @@ def offsetNotice (message : String) (offset : Nat) : Element :=
   DOM.p { styles := #[notice], inline := { left := some (.px offset) } } #[text message]
 ```
 
-Write the stylesheet once, next to the generated JavaScript, from the generator: `LeanReact.Compiler.writeStylesheet "dist/app.css" #[`MyApp]` collects every `Style` and `Token` declared under `MyApp`.
+Write the stylesheet once, next to the generated JavaScript, from the generator: ``LeanReact.Compiler.writeStylesheet "dist/app.css" #[`MyApp]`` collects every `Style` and `Token` declared under `MyApp`.
 
-Put application styles in its web directory; the showcase uses `examples/web/style.css`. Class strings can be produced by ordinary Lean functions. There is no typed Lean CSS DSL, style-object conversion, CSS extraction, or configured Tailwind pipeline yet.
+Put application styles in its web directory; the showcase uses `examples/web/style.css`. Class strings can be produced by ordinary Lean functions. The repository does not configure Tailwind.
 
 ### Existing React components, including shadcn
 
@@ -434,7 +436,7 @@ A separate application can consume this checkout as a local Lake dependency and 
 
 ## Check and debug your work
 
-A Lean typecheck proves that a source program elaborates. It does not prove that every reachable declaration is in the JavaScript compiler's portable subset or that its browser interactions work. To make `lake build` check portability too, add `#leanreact_check YourPage` (or `#leanjs_check` for non-UI code, or `@[leanjs_portable]` on a definition) to the module; it fails with the same dependency path generation would report.
+A Lean typecheck proves that a source program elaborates. It does not prove that every reachable declaration is in the JavaScript compiler's portable subset or that its browser interactions work. To make `lake build` check portability too, add `#leanreact_check YourComponent` (or `#leanjs_check` for non-UI code, or `@[leanjs_portable]` on a definition) to the module; it fails with the same dependency path generation would report. For a declarative page, check its named `Hook Element` body directly. Checking the assembled `Page` or `App.component` does not inspect those bodies.
 
 | Changed area | Useful check |
 | --- | --- |
@@ -447,7 +449,9 @@ A Lean typecheck proves that a source program elaborates. It does not prove that
 | Shared runtime behavior | `npm run test:runtime`. |
 | Endpoint pages (`form`, `call`, `load`, `App`), declarative pages and their compile-fail fixtures | `npm run test:domain`; also runs in `npm test`. |
 | Byte-identical LeanJS output (two Lean processes, two temporary directories, SHA-256 per emitted file) | `npm run test:determinism`; also runs in `npm test`. |
-| The full regular suite | `npm test`. |
+| Regular compiler, runtime, integration and domain checks | `npm test`. |
+| Documentation links and marked Lean examples | `npm run test:docs`. |
+| Server rendering, hydration and caching | `node tests/server/check.mjs` (see [database setup](../adapters/server/README.md#tests)). |
 | Browser interactions, including the declarative pages in Chromium | `npm run test:browser` (builds the examples and, with `node scripts/build-declarative.mjs`, the declarative E2E bundle). |
 | The `leanreact build/dev/test` command | `npm run test:cli` (needs Chromium). |
 | README captures after visual changes | `npm run screenshots`. |

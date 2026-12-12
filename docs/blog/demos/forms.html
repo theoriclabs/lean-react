@@ -8,7 +8,7 @@
 <p class="eyebrow">Example 04 / Try it</p>
 <h1>Let people finish typing.</h1><p class="lede">Clear the title and try to save. Then type a new title and save again.</p>
 <div class="stage"><section class="panel" aria-label="Live example"><div class="panel-bar"><span>Live component</span><span class="badge">LEAN + REACT</span></div><div class="live-body"><div id="demo" data-demo="forms"></div><noscript>Enable JavaScript to try this example. The Lean source is shown alongside it.</noscript></div><p class="live-note">This is a local demo. Nothing is sent to a server.</p></section>
-<section class="panel source" aria-label="Lean source"><div class="panel-bar"><span>FormDemo</span><span class="badge">.lean</span></div><pre><code><span class="kw">def</span> FormDemo : Component Unit := component <span class="kw">fun</span> _ =&gt; <span class="kw">do</span>
+<section class="panel source" aria-label="Lean source"><div class="panel-bar"><span>Blog.lean</span><span class="badge">.lean</span></div><pre><code><span class="kw">def</span> FormDemo : Component Unit := component <span class="kw">fun</span> _ =&gt; <span class="kw">do</span>
   <span class="kw">let</span> form ← useForm Tickets.titleParser <span class="str">&quot;Fix the login page&quot;</span> <span class="str">&quot;draft-title&quot;</span>
   <span class="kw">let</span> notice ← useState <span class="str">&quot;&quot;</span> <span class="str">&quot;save-notice&quot;</span>
   <span class="kw">let</span> save : Action Unit := <span class="kw">do</span>

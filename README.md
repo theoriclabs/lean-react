@@ -12,11 +12,11 @@ The optional [server adapter](adapters/server/README.md) serves compiled pages a
 
 ## A counter in Lean
 
-Start with a typed props record, a hook, and a DOM node. This is an ordinary React function component, written in Lean:
+For [application pages](docs/CANONICAL_UI.md), import `LeanReact.Domain`. Start with a typed props record, a hook, and a DOM node. This is an ordinary React function component, written in Lean:
 
 <!-- lean-check: readme-counter -->
 ```lean
-import LeanReact
+import LeanReact.Domain
 open LeanReact
 
 structure CounterProps where
@@ -61,11 +61,11 @@ Shared domain definitions describe application data and its rules. The same titl
 
 Some common React bugs are type errors or build failures here, not runtime surprises.
 
-**Forgetting a loading, empty, or error state.** `useResource` returns one closed type: `idle`, `loading`, `success`, or `failure`. The data only exists inside `success`, so the only way to read it is a `match`, and the match must be exhaustive.
+**Forgetting a loading or error state.** `useResource` returns one closed type: `idle`, `loading`, `success`, or `failure`. A `match` must cover every constructor. An empty list is a successful result, so handle it inside `success` if it needs a separate view.
 
 <!-- lean-check: readme-states -->
 ```lean
-import LeanReact
+import LeanReact.Domain
 open LeanReact
 
 def loadTickets (_ : ResourceRequest) : Action (Except String (Array String)) :=
@@ -89,7 +89,7 @@ Delete the `.idle` and `.loading` arms and the compiler answers `Missing cases`.
 
 <!-- lean-reject: readme-set-during-render | Type mismatch -->
 ```lean
-import LeanReact
+import LeanReact.Domain
 open LeanReact
 
 def Broken : Component Unit := component fun _ => do
@@ -100,7 +100,7 @@ def Broken : Component Unit := component fun _ => do
 
 Updates go in event handlers (`onPress := some (count.set 0)`) or in `useEffect`.
 
-**Conditional hooks.** The compiler inspects every component and custom hook and refuses to emit JavaScript when a hook sits behind a branch, inside a loop, or in a recursive call. It follows your custom hooks with their real arguments, so the check is not based on a `use` prefix. To render state conditionally, render a child component conditionally; each `element` is its own hook boundary.
+**Conditional hooks.** LeanJS checks component and hook bodies for a fixed sequence of hook kinds and labels. It rejects branches with different sequences, loops over hooks, and recursive hook calls. It follows your custom hooks with their real arguments, so the check is not based on a `use` prefix. To render state conditionally, render a child component conditionally; each `element` is its own hook boundary. For a declarative page, run `#leanreact_check` on the [named hook body](docs/CANONICAL_UI.md#declarative-pages-over-published-views).
 
 **Null and typos.** Optional fields are `Option`, so `ticket.assignee` has to be matched before it is used. Statuses are inductives, so `"in-progress"` versus `"inProgress"` is not a value you can write, and adding a status breaks every `match` until it is handled.
 

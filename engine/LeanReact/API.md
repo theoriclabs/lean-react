@@ -2,7 +2,7 @@
 
 [LeanReact guide](../../docs/LEANREACT.md)
 
-`import LeanReact` exposes buildable Lean 4.35 definitions for `Component Props`, `Hook α`, `Action α`, typed elements/events, state, context, forms, resources, and managed effects. Native reference implementations and the integrated engine/LeanJS/React adapter are tested. See [INTRINSICS.md](../runtime/INTRINSICS.md) and the [implemented scope](../../docs/IMPLEMENTED.md).
+For apps, [import `LeanReact.Domain`](../../docs/CANONICAL_UI.md). The examples here use `import LeanReact` for the core Lean 4.36 definitions for `Component Props`, `Hook α`, `Action α`, typed elements/events, state, context, forms, resources, and managed effects. Native reference implementations and the integrated engine/LeanJS/React adapter are tested. See [INTRINSICS.md](../runtime/INTRINSICS.md) and the [implemented scope](../../docs/IMPLEMENTED.md).
 
 `useCell initial site` provides an immediate local `Cell α`. Its `read` action reads the current value, and `modifyGet transition` applies a pure `α → β × α` transition and returns the result. Cells persist per mount without scheduling a render. They are suitable for a local service interpreter that must process multiple calls before React commits; ordinary `useState` remains the UI state primitive.
 
@@ -10,6 +10,7 @@ Components consume ordinary props. Callbacks have types such as `α → Action U
 
 The following complete program is also checked as [tests/runtime/Examples.lean](../../tests/runtime/Examples.lean):
 
+<!-- lean-check: api-components -->
 ```lean
 import LeanReact
 
@@ -142,7 +143,7 @@ end LeanReactExamples
 
 | API | Semantics |
 | --- | --- |
-| `component`, `Component.named`, `element` | Construct/reuse a typed component definition, give it a diagnostic name, and create a deferred child. |
+| `component`, `Component.named`, `element` | Construct/reuse a typed component definition, give it a diagnostic name, and create a deferred child. The browser adapter reuses a React type for each unique `stable:` name. |
 | `text`, `empty`, `fragment`, `node` | Function-based tree construction. `node` is the explicit low-level tag/attribute escape hatch; the typed `DOM` helpers below cover ordinary application screens. |
 | `keyed`, `keyedEach`, `Key.string`, `Key.nat`, `Key.inSpace` | Stable sibling identity. `Key.inSpace` length-prefixes the namespace; `keyedEach` diagnoses duplicate keys in both renderers. |
 | `Hook.pure`, `Hook.bind`, `Hook.map` | `do` notation and reusable hook composition. |
@@ -156,7 +157,7 @@ Effect dependencies are `Array Dependency`, with `.string`, `.nat`, `.int`, and 
 
 `State.value` is a render snapshot. `State.read` is an Action returning the latest committed React value; it does not force queued updates to commit. The native cell updates immediately, so it can be inspected without a renderer. Prefer `modify` when a new value depends on existing state. Functions may be stored as state values.
 
-`createContext` requires `[TypeName α]` solely for native typed environment lookup. Concrete records can `deriving TypeName`, including records containing callbacks. Consumers and providers need no TypeName parameter because the Context captures its native pack/unpack functions. Context names must be globally unique, stable declaration names, used consistently at one type and with one default. The browser adapter erases this native packing machinery explicitly.
+`createContext` requires `[TypeName α]` solely for native typed environment lookup. Concrete records can `deriving TypeName`, including records containing callbacks. Consumers and providers need no TypeName parameter because the Context captures its native pack/unpack functions. Context names must be globally unique, stable declaration names, used consistently at one type and with one default. The browser adapter uses descriptor identity. To share a context across compiled modules, [import the same ESM instance](../../docs/COMPOSABILITY.md#linking-libraries).
 
 ## DOM helpers and events
 
@@ -217,7 +218,7 @@ An `App`'s pages are `page path body` (or `path ==> body`). A body that reads pu
 
 **Deprecated for app routing (v0.6):** an `App` routes its own pages (`page`, `==>`). `useRouter` is `@[deprecated]`; `routerProvider`/`useRoute` remain for screens outside an `App`.
 
-Applications define their own route type and a total codec; the router keeps `pathname + search` in sync with it.
+Standalone screens define their own route type and a total codec; the router keeps `pathname + search` in sync with it.
 
 ```lean
 structure RouteCodec (ρ : Type) where
@@ -235,7 +236,7 @@ structure Router (ρ : Type) where
 
 `useRouter codec notFound site : Hook (Router ρ)` owns a history subscription. The usual shape is one `element routerProvider { children }` near the root and `useRoute codec notFound site` in the screens below it; the provider shares one concrete `RouteState` context (`location` plus the history actions), so no per-application context or `TypeName` registration is needed and every consumer picks its route type through its codec. `router.link to props children` renders `DOM.a` with `href := codec.print to` whose unmodified primary clicks navigate in place; modified clicks, `target`ed anchors, and other origins keep the browser default, and external URLs are ordinary `DOM.a` anchors. `Router.href` prints a route.
 
-Codecs work on strings, and portable Lean has no string splitting yet, so `Route.split location` (`(pathname, search)`), `Route.segments path` (non-empty decoded segments), `Route.nat? segment`, `Query.parse search : Array (String × String)`, `Query.encode pairs` and the portable `Route.join segments` are provided; in the browser they are host intrinsics with these Lean definitions as the reference. Routing is same-origin only; the browser adapter rejects paths that do not start with `/`. There is no nested routing, loader, or code splitting.
+The browser provides `Route.split`, `Route.segments`, `Route.nat?`, `Query.parse` and `Query.encode` as intrinsics. `Route.join` runs as ordinary compiled Lean. The browser decodes percent-encoded path segments and uses `URLSearchParams` for queries. The native reference keeps path segments encoded and decodes each `%XX` query byte as a character, so non-ASCII escapes can differ. Navigation requires same-origin paths starting with `/`. Nested routing and code splitting are unsupported.
 
 Natively, `RenderEnv` carries an in-memory `History`; `Reference.runHook`/`render` accept `(history := some h)` so a test can `navigate`, re-render, `back`, and inspect `h.entries`. `Reference.dispatchNavigate` stands for a link click. See [tests/runtime/Router.lean](../../tests/runtime/Router.lean) and the two-screen example in `examples/lean/Examples/Routing.lean` (served under `/router/`).
 
@@ -243,26 +244,26 @@ Natively, `RenderEnv` carries an in-memory `History`; `Reference.runHook`/`rende
 
 `Reference.runHook` prepares a Hook, yielding its value, primitive trace, and queued effects. `Reference.render` expands an Element into a `RenderedTree` for inspection and event lookup. Each child has its own recorded trace. Native context providers correctly scope typed values around descendant rendering. `Reference.runAction` explicitly executes an Action. Calling `prepared.commit` runs pending setups and returns an idempotent cleanup Action; partially failed setup cleans up already acquired resources. See [Reference.lean tests](../../tests/runtime/Reference.lean).
 
-This native model is a **single-render reference interpreter**. `useState` allocates a fresh typed IO cell on each invocation; `Reference.render` does not reconcile mounted identities or schedule rerenders. Every explicit reference commit runs its queued effects; it does not compare dependencies across renders. React supplies persistent mounted state, batching, key reconciliation, and dependency-sensitive lifecycle behavior. Native `Action.ofIO` and `Action.catchError` are reference/host facilities, not portable browser IO imports.
+This native model is a **single-render reference interpreter**. `useState` allocates a fresh typed IO cell on each invocation; `Reference.render` does not reconcile mounted identities or schedule rerenders. Every explicit reference commit runs its queued effects; it does not compare dependencies across renders. React supplies persistent mounted state, batching, key reconciliation, and dependency-sensitive lifecycle behavior. `Action.ofIO` is native-only. In the browser, `Action.catchError` receives host exceptions as `IO.Error.userError`.
 
-Forms and resources are included below. LeanJS also checks fixed primitive-hook sequences through reachable components and named custom hooks, rejecting inconsistent branches, unsupported repetition and dynamic site labels. See the [compiler hook checks](../../tests/compiler/Hooks.lean). Keep hook calls unconditional, label state/effect/context sites, and render stateful repeated rows through child components. The JS runtime compares committed traces and checks the compiler-produced `hookPlan` as an additional guard. Hoist component definitions and stable generic factory results outside render so their identities survive rerenders.
+Forms and resources are included below. LeanJS also checks fixed primitive-hook sequences through reachable components and named custom hooks, rejecting inconsistent branches, unsupported repetition and dynamic site labels. See the [compiler hook checks](../../tests/compiler/Hooks.lean). Keep hook calls unconditional, label state/effect/context sites, and render stateful repeated rows through child components. The JS runtime compares traces with the previous commit. A host can also supply a `hookPlan` explicitly. Hoist component definitions and stable generic factory results outside render so their identities survive rerenders.
 
-There is no source view-syntax macro, `@[react]` annotation, nested router, or foreign-component source generator. SSR has a tested example workload, not general SSR/hydration qualification. See the [implemented scope and limits](../../docs/IMPLEMENTED.md).
+There is no source view-syntax macro, `@[react]` annotation, nested router, or foreign-component source generator. The [server adapter](../../adapters/server/README.md) supports reference rendering and hydration for pages whose native and browser markup agree. See the [implemented scope and limits](../../docs/IMPLEMENTED.md).
 
-Verification: `sh tests/runtime/check-lean.sh` compiles the library and this complete example, asserts five invalid programs do not type-check, and runs executable reference checks. `node --test tests/runtime/*.test.mjs` tests the independent ESM bridge with real React roots in jsdom. `npm test` additionally checks the compiler and mounts generated Lean components in the [integration suite](../../tests/integration/). `npm run test:browser` runs the separate real-browser suite; jsdom alone does not establish browser compatibility.
+Verification: `sh tests/runtime/check-lean.sh` compiles the library and this complete example, checks the expected rejections in `Probe.lean` and `P06Types.lean`, and runs executable reference checks. `node --test tests/runtime/*.test.mjs` tests the independent ESM bridge with real React roots in jsdom. `npm test` additionally checks the compiler and mounts generated Lean components in the [integration suite](../../tests/integration/). `npm run test:browser` runs the separate real-browser suite; jsdom alone does not establish browser compatibility.
 
 
-## P06: parser-driven drafts and composable editors
+## Parser-driven drafts and composable editors
 
 Since v0.6, apps edit a server-seeded value with `LeanReact.Domain.useDraft seed rules key`. It returns `value`, `errors := rules value`, `dirty`, `set`, `modify` and `reset`, follows a new seed while unedited, and keeps edits otherwise. Using `useForm` directly is internal; see [the canonical UI paradigm](../../docs/CANONICAL_UI.md#usedraft). The parser-driven drafts below remain the building blocks for `form`.
 
-Importing `LeanReact` now also imports `LeanReact.Forms` and `LeanReact.Resources`. Forms use the existing `Ontology.Lens` and `Ontology.Validation` APIs. Their implementation is ordinary Lean over the P03 state/action primitives; no form rule or Tickets parser is reimplemented in JavaScript.
+Importing `LeanReact` now also imports `LeanReact.Forms` and `LeanReact.Resources`. Forms use the existing `Ontology.Lens` and `Ontology.Validation` APIs. Their implementation is ordinary Lean over the state/action primitives; no form rule or Tickets parser is reimplemented in JavaScript.
 
 `DraftParser Raw Value` contains `parse : Raw → Validation Value` and `format : Value → Raw`. `Draft Raw Value` contains the exact raw value plus the separate parsed result. `Draft.create`/`replace` reparse without replacing invalid text with a valid fallback. Formatting is explicit; it never runs automatically on each edit. Caller-supplied format/parse and map/inverse functions are not assumed to have proven round-trip laws.
 
 Parser combinators are `identity`, `ofExcept`, `map`, `checked`, `atPath`, `product`, `optional`, and `list`. `ofExcept` adapts an existing typed domain parser by mapping its error to structured ValidationErrors. `product` accumulates independent errors; `checked` sequences a dependent check. Optional raw input is `Option Raw`: `none` is valid absence and `some invalidRaw` remains invalid presence. List parsing uses `Array Raw`, accumulates all invalid item errors, and prefixes paths with their indices.
 
-`FieldBinding Raw` is an ordinary record of `value`, `set : Raw → Action Unit`, and `modify : (Raw → Raw) → Action Unit`. `FieldBinding.ofState` adapts P03 state. `binding.map forward backward` changes a complete field representation; `binding.focus lens` preserves surrounding data by modifying the latest owner value through the lens. Two focused edits therefore preserve each other's sibling changes. `binding.draft parser` parses the current field snapshot.
+`FieldBinding Raw` is an ordinary record of `value`, `set : Raw → Action Unit`, and `modify : (Raw → Raw) → Action Unit`. `FieldBinding.ofState` adapts state. `binding.map forward backward` changes a complete field representation; `binding.focus lens` preserves surrounding data by modifying the latest owner value through the lens. Two focused edits therefore preserve each other's sibling changes. `binding.draft parser` parses the current field snapshot.
 
 `binding.present` yields an optional child binding. Retained child callbacks become no-ops after the optional owner is cleared. `binding.item keyOf key` finds a list child by stable key; its updates follow reorder and become no-ops after removal. Keys must be unique and should remain immutable while editing. Use a lens to edit an item's contents without changing its identity. These bindings have render snapshots, so their `value` is not mutated by an action.
 
@@ -270,10 +271,11 @@ Parser combinators are `identity`, `ofExcept`, `map`, `checked`, `atPath`, `prod
 
 `useForm parser initial site` returns `Form Raw Value` with `draft`, `binding`, `read`, and `reset`. It owns one raw state cell and can be reused from any layout. `form.validate` parses current input at action time; `form.submit onValid` returns `Action (Validation α)` and only calls `onValid : Value → Action α` after successful validation. Invalid raw input remains unchanged. A caller still decides how to display errors and callback results. There is no dirty/touched policy or implicit reset on prop changes. An explicit reset restores the initial value captured by that rendered reset Action; use a keyed component or explicit replacement for identity changes.
 
-Form reads use P03 `State.read`: in React they see the latest committed raw state. A `set` followed immediately by `submit` in the same action does not flush React's queued update. Submit from the following committed event/render, or validate the explicitly available new raw value directly. Parser and initial-value changes do not silently overwrite drafts; retain stable parsers or explicitly manage such changes.
+Form reads use `State.read`: in React they see the latest committed raw state. A `set` followed immediately by `submit` in the same action does not flush React's queued update. Submit from the following committed event/render, or validate the explicitly available new raw value directly. Parser and initial-value changes do not silently overwrite drafts; retain stable parsers or explicitly manage such changes.
 
 The following complete source uses the actual Tickets domain parser and is checked as `tests/runtime/P06Examples.lean`. It demonstrates two layouts over one hook, focused fields, open editor combinators, and typed resource states:
 
+<!-- lean-check: api-resources -->
 ```lean
 import LeanReact
 import Examples.Tickets.Domain
@@ -283,7 +285,7 @@ open LeanReact Ontology Examples.Tickets
 namespace P06Examples
 
 -- Reuse the actual Tickets parser. Only its errors are adapted to structured validation.
-def titleParser : DraftParser String Title := DraftParser.ofExcept Title.parse Title.value fun error =>
+def titleParser : DraftParser String Examples.Tickets.Title := DraftParser.ofExcept Examples.Tickets.Title.parse Examples.Tickets.Title.value fun error =>
   match error with
   | .empty => ValidationErrors.single "ticket.title.empty"
   | .tooLong length => ValidationErrors.single "ticket.title.tooLong" [] [("length", toString length)]
@@ -295,10 +297,10 @@ def TextField : Editor String := component fun field => pure <| DOM.input {
 
 structure EditProps where
   initial : String
-  save : Title → Action Unit
+  save : Examples.Tickets.Title → Action Unit
 
 structure EditModel where
-  form : Form String Title
+  form : Form String Examples.Tickets.Title
   submit : Action Unit
 
 def useTitleEditor (props : EditProps) : Hook EditModel := do
@@ -366,18 +368,18 @@ def TicketResource : Component TicketResourceProps := component fun props => do
 end P06Examples
 ```
 
-## P06: resources
+## Resources
 
 `useResource key loader dependencies enabled site` returns a `Hook (Resource Value Error)` where `loader : ResourceRequest → Action (Except Error Value)`. A stable Key plus a fixed-length Array of Dependency values defines request scope. `enabled := false` keeps the resource idle. Loader closure identity is not a dependency; refresh uses the latest committed loader. Include all restart-worthy inputs in the key or explicit dependencies.
 
 `ResourceState Value Error` has `.idle`, `.loading token`, `.success token value`, and `.failure token reason`. `ResourceToken` has `key` and an exact natural `generation`. Failure reasons distinguish `.loader error` (the original typed domain error), `.call failure` (a transport failure the host bridge recognised, as the portable `Contract.CallFailure`), and `.exception message` (any other host throw or rejected promise).
 
-`Contract.CallFailure` is closed: `unauthenticated`, `forbidden`, `incompatible expected received`, `decode code`, `protocol code`, `transport code`, `cancelled`, with `CallFailure.code`, `.kind`, and `.toCallError`. `Resource.failureAs : ResourceFailure ε → Except CallFailure ε` collapses the three shapes into the loader's typed error or a call failure (`.exception message` becomes `.transport message`). This helper was chosen over routing transport failures into the loader error type: loaders keep returning plain `Except Error Value`, existing `.loader` matches stay valid, and one function per component decides how each transport case renders. In the browser, `createRuntime({ onCallFailure })` (or the adapter's `configureRuntime`) additionally observes every recognised failure once, so an application can redirect on `unauthenticated` in one place. Host loaders built with `resourceLoader` from `engine/adapters/contract-service.mjs` forward the resource's AbortSignal to `fetch`.
+`Contract.CallFailure` is closed: `unauthenticated`, `forbidden`, `incompatible expected received`, `decode code`, `protocol code`, `transport code`, `cancelled`, with `CallFailure.code`, `.kind`, and `.toCallError`. `Resource.failureAs : ResourceFailure ε → Except CallFailure ε` collapses the three shapes into the loader's typed error or a call failure (`.exception message` becomes `.transport message`). This helper was chosen over routing transport failures into the loader error type: loaders keep returning plain `Except Error Value`, existing `.loader` matches stay valid, and one function per component decides how each transport case renders. In the browser, `createRuntime(React, { onCallFailure })` (or the adapter's `configureRuntime`) additionally observes every recognised failure once, so an application can redirect on `unauthenticated` in one place. Host loaders built with `resourceLoader` from `engine/adapters/contract-service.mjs` forward the resource's AbortSignal to `fetch`.
 
 A Resource exposes `state`, `refresh : Action Unit`, and `read : Action (ResourceState Value Error)`. In the browser, refresh starts a new generation and returns without waiting for completion. `read` observes the controller state immediately; rendering catches up through React. Every completion is checked against active ownership, token, and scope. Dependency/key changes, disable, refresh, and unmount suppress stale results; they also clear the prior result. Refresh after unmount or while disabled does nothing.
 
 `ResourceRequest` exposes its `token`, `cancelled : Action Bool`, and `onCleanup : Action Unit → Action Unit`. Register cleanup after acquiring a resource. It runs once on replacement/unmount, or immediately if registered after cancellation. Host loaders additionally receive an AbortSignal. Cleanup callbacks run in reverse registration order, and host cleanup errors are reported separately through `onCleanupError`. Cancellation is cooperative: work that ignores it may continue, but its result cannot replace the current resource state.
 
-Native `useResource` has a sequential reference implementation: preparation does not load; explicit commit starts the loader; explicit refresh runs it again; cleanup invalidates ownership. Each invocation is fresh, with no native mounted reconciliation or automatic dependency scheduling. Pure `ResourceTracker.begin`, `.settle`, and `.cancel` allow deterministic testing of reordered results. The browser scheduler is in `engine/runtime/resources.mjs`; [INTRINSICS.md](../runtime/INTRINSICS.md#p06-forms-and-resource-integration) specifies the exact seven-slot LeanJS boundary, including both erased type arguments. Parent adapter wiring and generated-code integration remain separate work.
+Native `useResource` has a sequential reference implementation: preparation does not load; explicit commit starts the loader; explicit refresh runs it again; cleanup invalidates ownership. Each invocation is fresh, with no native mounted reconciliation or automatic dependency scheduling. Pure `ResourceTracker.begin`, `.settle`, and `.cancel` allow deterministic testing of reordered results. The browser scheduler is in `engine/runtime/resources.mjs`; [INTRINSICS.md](../runtime/INTRINSICS.md#forms-and-resource-integration) specifies the exact seven-slot LeanJS boundary, including both erased type arguments. The [integration suite](../../tests/integration/resources.test.mjs) exercises the compiled adapter.
 
-P06 does not add a shared resource cache, request deduplication, retry policy, Suspense, form auto-deriving, schema-driven widgets, asynchronous field validation, or automatic draft merge policies. Ordinary callbacks/services and components remain the extension points.
+`useResource` itself provides no shared cache, request deduplication, automatic retries or Suspense integration. Ordinary callbacks/services and components remain the extension points.

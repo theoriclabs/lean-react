@@ -22,7 +22,7 @@ def ticketList (state : ResourceState (Array String) String) : Element :=
   | .idle => DOM.p {} #[text "Loading tickets…"]
   | .loading _ => DOM.p {} #[text "Loading tickets…"]
   | .failure _ (.loader message) => DOM.p { role := some "alert" } #[text message]
-  | .failure _ (.exception _) =>
+  | .failure _ (.call _) | .failure _ (.exception _) =>
       DOM.p { role := some "alert" } #[text "Could not load tickets. Try again."]
   | .success _ titles =>
       if titles.isEmpty then DOM.p {} #[text "No open tickets. You're all caught up."]
